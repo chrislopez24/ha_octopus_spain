@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from .measurements import measurement_graph_series, measurement_period_series, measurement_rollups
+from .measurements import measurement_summary
 from .model import AccountSelection, OctopusData
 from .redaction import stable_hash
+
+MADRID = ZoneInfo("Europe/Madrid")
+
+
+def _objects(value: Any) -> list[dict[str, Any]]:
+    """Some Kraken lists allow null entries, including individual supplies."""
+
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
 
 def first_edge_node(connection: dict[str, Any] | None) -> dict[str, Any] | None:
     """Return first node from a GraphQL connection."""
 
     edges = (connection or {}).get("edges") or []
-    if not edges:
+    if not edges or not isinstance(edges[0], dict):
         return None
     node = edges[0].get("node")
     return node if isinstance(node, dict) else None
@@ -23,59 +33,63 @@ def first_edge_node(connection: dict[str, Any] | None) -> dict[str, Any] | None:
 def amount_value(value: Any) -> float | None:
     """Parse numeric values returned by Kraken."""
 
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, int | float):
-        return float(value)
     if isinstance(value, dict):
         for key in ("amount", "gross", "value"):
             if key in value:
                 return amount_value(value[key])
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if isfinite(parsed) else None
+
+
+def madrid_datetime(value: str | None) -> datetime | None:
+    """Keep the instant of an ISO timestamp or use local midnight for a date."""
+
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed.astimezone(MADRID) if parsed.tzinfo else parsed.replace(tzinfo=MADRID)
+    except (ValueError, OverflowError):
         return None
 
 
 def date_only(value: str | None) -> str | None:
-    """Return date component from an ISO date/datetime string."""
+    """Return the date in the supply's calendar."""
 
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
-    except ValueError:
-        return value[:10]
+    parsed = madrid_datetime(value)
+    return parsed.date().isoformat() if parsed else None
 
 
-def account_selections(
-    account_data: dict[str, Any], property_data: dict[str, Any]
-) -> list[AccountSelection]:
+def account_selections(account_data: dict[str, Any], property_data: dict[str, Any]) -> list[AccountSelection]:
     """Return every usable electricity account/property selection."""
 
-    accounts = (((account_data.get("data") or {}).get("viewer") or {}).get("accounts")) or []
+    accounts = _objects(((account_data.get("data") or {}).get("viewer") or {}).get("accounts"))
     properties_by_account = {
-        account.get("number"): account.get("properties") or []
-        for account in (((property_data.get("data") or {}).get("viewer") or {}).get("accounts")) or []
+        account.get("number"): _objects(account.get("properties"))
+        for account in _objects(((property_data.get("data") or {}).get("viewer") or {}).get("accounts"))
     }
     selections: list[AccountSelection] = []
     for account in accounts:
         account_number = account.get("number")
-        ledger = electricity_ledger(account.get("ledgers") or [])
-        if not account_number or not ledger.get("number"):
+        if not account_number:
             continue
         for prop in properties_by_account.get(account_number, []):
-            active_supply = next(
-                (
-                    supply
-                    for supply in prop.get("electricitySupplyPoints") or []
-                    if supply.get("activeAgreement")
-                ),
-                None,
-            )
-            agreement_id = ((active_supply or {}).get("activeAgreement") or {}).get("id")
             property_id = prop.get("id")
-            if not property_id or not agreement_id:
+            agreement_ids = {
+                agreement["id"]
+                for supply in _objects(prop.get("electricitySupplyPoints"))
+                if isinstance(agreement := supply.get("activeAgreement"), dict) and agreement.get("id")
+            }
+            if not property_id or len(agreement_ids) != 1:
+                continue
+            agreement_id = agreement_ids.pop()
+            ledger = electricity_ledger(account.get("ledgers"), agreement_id)
+            if not ledger.get("number"):
                 continue
             selections.append(
                 AccountSelection(
@@ -101,45 +115,29 @@ def select_default_account(account_data: dict[str, Any], property_data: dict[str
     return selections[0]
 
 
-def selection_from_account(
-    account: dict[str, Any], properties_by_account: dict[str, list[dict[str, Any]]]
-) -> AccountSelection:
-    """Build AccountSelection from account/property payloads."""
+def electricity_ledgers(ledgers: Any) -> list[dict[str, Any]]:
+    """Ignore gas and Solar Wallet ledgers in electricity billing."""
 
-    account_number = account.get("number")
-    ledger = electricity_ledger(account.get("ledgers") or [])
-    property_id, agreement_id = electricity_property(properties_by_account.get(account_number, []))
-    return AccountSelection(
-        account_number=account_number,
-        property_id=property_id,
-        ledger_number=ledger.get("number"),
-        agreement_id=agreement_id,
-        account_hash=stable_hash(account_number),
-        property_hash=stable_hash(property_id),
-    )
+    return [row for row in _objects(ledgers) if row.get("ledgerType") == "SPAIN_ELECTRICITY_LEDGER"]
 
 
-def electricity_ledger(ledgers: list[dict[str, Any]]) -> dict[str, Any]:
-    """Return the electricity ledger, falling back to first ledger."""
+def electricity_ledger(ledgers: Any, agreement_id: str | None = None) -> dict[str, Any]:
+    """When several ledgers exist, require a unique match to the active agreement."""
 
-    return next(
-        (ledger for ledger in ledgers if ledger.get("ledgerType") == "SPAIN_ELECTRICITY_LEDGER"),
-        ledgers[0] if ledgers else {},
-    )
-
-
-def electricity_property(properties: list[dict[str, Any]]) -> tuple[str | None, str | None]:
-    """Return selected property id and active electricity agreement id."""
-
-    selected_property_id = None
-    agreement_id = None
-    for prop in properties:
-        selected_property_id = prop.get("id") or selected_property_id
-        active_supply = next((sp for sp in prop.get("electricitySupplyPoints") or [] if sp.get("activeAgreement")), None)
-        if active_supply:
-            agreement_id = (active_supply.get("activeAgreement") or {}).get("id")
-            break
-    return selected_property_id, agreement_id
+    electrical = electricity_ledgers(ledgers)
+    if len(electrical) == 1:
+        return electrical[0]
+    if not agreement_id:
+        return {}
+    matches = [
+        ledger
+        for ledger in electrical
+        if any(
+            str((edge.get("node") or {}).get("id")) == str(agreement_id)
+            for edge in _objects((ledger.get("agreements") or {}).get("edges"))
+        )
+    ]
+    return matches[0] if len(matches) == 1 else {}
 
 
 def summarize_viewer(payload: dict[str, Any]) -> dict[str, Any]:
@@ -186,7 +184,13 @@ def summarize_devices(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "count": len(devices),
         "device_types": sorted({item.get("deviceType") for item in devices if item.get("deviceType")}),
-        "statuses": sorted({(item.get("status") or {}).get("current") for item in devices if (item.get("status") or {}).get("current")}),
+        "statuses": sorted(
+            {
+                (item.get("status") or {}).get("current")
+                for item in devices
+                if (item.get("status") or {}).get("current")
+            }
+        ),
     }
 
 
@@ -195,9 +199,7 @@ def summarize_solar_wallet(payload: dict[str, Any]) -> dict[str, Any]:
 
     account = ((payload.get("data") or {}).get("account")) or {}
     solar_ledgers = [
-        ledger
-        for ledger in account.get("ledgers") or []
-        if ledger.get("ledgerType") == "SOLAR_WALLET_LEDGER"
+        ledger for ledger in account.get("ledgers") or [] if ledger.get("ledgerType") == "SOLAR_WALLET_LEDGER"
     ]
     relationships = [
         target
@@ -289,7 +291,7 @@ def summarize_credits(payload: dict[str, Any]) -> dict[str, Any]:
     credits = []
     reason_counts: dict[str, int] = {}
     reason_amounts: dict[str, float] = {}
-    for edge in ((((ledgers[0] if ledgers else {}).get("transactions") or {}).get("edges")) or []):
+    for edge in (((ledgers[0] if ledgers else {}).get("transactions") or {}).get("edges")) or []:
         node = edge.get("node") or {}
         if node.get("__typename") != "Credit":
             continue
@@ -298,8 +300,10 @@ def summarize_credits(payload: dict[str, Any]) -> dict[str, Any]:
         reason_counts[reason] = reason_counts.get(reason, 0) + 1
         if amount is not None:
             reason_amounts[reason] = reason_amounts.get(reason, 0.0) + amount
-        credits.append({"amount": amount, "created_at": date_only(node.get("createdAt")), "reason_code": reason})
-    connection = ((ledgers[0] if ledgers else {}).get("transactions") or {})
+        credits.append(
+            {"amount": amount, "created_at": date_only(node.get("createdAt")), "reason_code": reason}
+        )
+    connection = (ledgers[0] if ledgers else {}).get("transactions") or {}
     return {
         "count": len(credits),
         "truncated": bool(connection.get("truncated")),
@@ -335,7 +339,7 @@ def first_credit_amount(items: list[dict[str, Any]], key: str) -> float | None:
 def summarize_measurements(payload: dict[str, Any]) -> dict[str, Any]:
     """Summarize measurement connection into points and totals."""
 
-    connection = (((payload.get("data") or {}).get("property") or {}).get("measurements") or {})
+    connection = ((payload.get("data") or {}).get("property") or {}).get("measurements") or {}
     edges = connection.get("edges") or []
     points = [measurement_point(edge.get("node") or {}) for edge in edges]
     return measurement_totals(
@@ -363,38 +367,47 @@ def measurement_point(node: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def measurement_cost(stats: list[dict[str, Any]], key: str) -> float | None:
-    """Return first estimated cost from measurement statistics."""
+    """Convert Kraken fractional cents to EUR, without adding fixed charges twice."""
 
+    buckets: list[float] = []
+    missing_bucket = False
+    legacy = None
     for stat in stats:
-        cost = amount_value((stat.get(key) or {}).get("estimatedAmount"))
-        if cost is not None:
-            return cost
-    return None
+        if not isinstance(stat, dict):
+            continue
+        kind = stat.get("type")
+        money = stat.get(key)
+        amount = None
+        if isinstance(money, dict) and money.get("costCurrency") in (None, "EUR"):
+            amount = minor_amount_eur(money.get("estimatedAmount"))
+        if kind == "CONSUMPTION_COST":
+            return amount
+        if kind == "TOU_BUCKET_COST":
+            if amount is None:
+                missing_bucket = True
+            else:
+                buckets.append(amount)
+        elif kind is None and len(stats) == 1:
+            legacy = amount
+    if missing_bucket:
+        return None
+    return round(sum(buckets), 6) if buckets else legacy
 
 
 def measurement_totals(
-    points: list[dict[str, Any]], *, total_count: int | None = None, truncated: bool = False
+    points: list[dict[str, Any]],
+    *,
+    total_count: int | None = None,
+    truncated: bool = False,
+    daily_only: bool = False,
 ) -> dict[str, Any]:
     """Return graph-ready measurement values and rolling summaries."""
 
-    daily_rollups = measurement_rollups(points, complete_daily_only=True)
-    fallback_rollups = measurement_rollups(points, bucket_same_day=True)
-    rollups = daily_rollups if daily_rollups["points_count"] else fallback_rollups
-    series = measurement_graph_series(points, complete_daily_only=bool(daily_rollups["points_count"]))
-    period_series = measurement_period_series(points)
-    api_cost = rollups["last_365_days_cost_eur"]
     return {
         "points": points,
-        "series": series,
-        "period_series": period_series,
-        "points_count": rollups["points_count"],
         "total_count": total_count,
         "truncated": truncated,
-        "complete_daily_points_count": daily_rollups["points_count"],
-        "total_consumption_kwh": rollups["last_365_days_consumption_kwh"],
-        "total_cost_eur": api_cost,
-        "api_cost_available": api_cost is not None,
-        **rollups,
+        **measurement_summary(points, daily_only=daily_only),
     }
 
 
@@ -411,7 +424,9 @@ def build_data(
     """Convert raw GraphQL payloads to redacted coordinator data."""
 
     agreement = ((agreement_payload.get("data") or {}).get("agreement")) or {}
-    billing_ledgers = ((billing_payload.get("data") or {}).get("accountBillingInfo") or {}).get("ledgers") or []
+    billing_ledgers = ((billing_payload.get("data") or {}).get("accountBillingInfo") or {}).get(
+        "ledgers"
+    ) or []
     product = agreement.get("product") or {}
     prices = product.get("prices") or {}
     variable_terms = prices.get("variableTerm") or []
@@ -433,7 +448,11 @@ def build_data(
 
 
 def tariff_data(
-    product: dict[str, Any], agreement: dict[str, Any], prices: dict[str, Any], variable_terms: list[Any], fixed_terms: list[Any]
+    product: dict[str, Any],
+    agreement: dict[str, Any],
+    prices: dict[str, Any],
+    variable_terms: list[Any],
+    fixed_terms: list[Any],
 ) -> dict[str, Any]:
     """Map tariff/agreement data while preserving every price term."""
 
@@ -450,7 +469,10 @@ def tariff_data(
     return {
         "name": product.get("displayName"),
         "code": product.get("code"),
+        "valid_from": date_only(agreement.get("validFrom")),
         "valid_to": date_only(agreement.get("validTo")),
+        "valid_from_at": madrid_datetime(agreement.get("validFrom")),
+        "valid_to_at": madrid_datetime(agreement.get("validTo")),
         "base_energy_price": variable_prices[0] if variable_prices else None,
         "base_energy_price_with_taxes": variable_prices_with_taxes[0] if variable_prices_with_taxes else None,
         "variable_prices": variable_prices,
@@ -506,10 +528,7 @@ def sun_club_included(product_code: str, params: dict[str, Any]) -> bool:
     normalized_code = product_code.lower().replace("_", "").replace("-", "")
     if "sunclub" in normalized_code:
         return True
-    return any(
-        params.get(key) is True
-        for key in ("has_sun_club", "is_sun_club", "sun_club_enabled")
-    )
+    return any(params.get(key) is True for key in ("has_sun_club", "is_sun_club", "sun_club_enabled"))
 
 
 def billing_data(

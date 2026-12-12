@@ -3,247 +3,316 @@
   "config": {
     "step": {
       "user": {
-        "title": "Conectar con Octopus Energy Spain",
-        "description": "Introduce tus credenciales de Octopus. Home Assistant guardará email y contraseña en la entrada de configuración; el token temporal de Kraken se mantiene solo en memoria.",
+        "title": "Connect to Octopus Energy Spain",
+        "description": "Sign in with your Octopus Energy Spain credentials. Home Assistant stores them in this entry and keeps access tokens in memory.",
         "data": {
-          "email": "Email",
-          "password": "Contraseña"
+          "email": "Email address",
+          "password": "Password"
         }
       },
       "account": {
-        "title": "Seleccionar cuenta y propiedad",
-        "description": "Selecciona explícitamente el suministro eléctrico que quieres configurar. Solo se muestran hashes redacted.",
+        "title": "Choose a supply",
+        "description": "Choose an electricity supply by its account and property references. Repeat the setup to add another one.",
         "data": {
-          "selection": "Cuenta y propiedad"
+          "selection": "Account and property"
         }
       },
       "reauth_confirm": {
-        "title": "Actualizar credenciales de Octopus",
-        "description": "La sesión de Octopus ha caducado o las credenciales ya no son válidas.",
+        "title": "Sign in to Octopus again",
+        "description": "The session expired or your credentials are no longer valid.",
         "data": {
-          "email": "Email",
-          "password": "Contraseña"
+          "email": "Email address",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Change Octopus credentials",
+        "description": "Use credentials for the same supply to keep existing entities and their history.",
+        "data": {
+          "email": "Email address",
+          "password": "Password"
         }
       }
     },
     "error": {
-      "cannot_connect": "No se pudo conectar con Octopus Energy Spain.",
-      "invalid_auth": "Credenciales no válidas.",
-      "no_usable_account": "No se encontró una cuenta eléctrica utilizable.",
-      "multiple_accounts": "Hay varias cuentas o propiedades utilizables. Configura una entrada separada con una selección explícita."
+      "cannot_connect": "Could not connect to Octopus Energy Spain.",
+      "invalid_auth": "Invalid credentials.",
+      "no_usable_account": "No usable electricity supply was found.",
+      "rate_limited": "Octopus has temporarily limited requests. Try again in a few minutes."
     },
     "abort": {
-      "already_configured": "Esta cuenta de Octopus ya está configurada.",
-      "wrong_account": "Las credenciales pertenecen a otra cuenta de Octopus."
+      "already_configured": "This supply is already configured.",
+      "wrong_account": "These credentials do not allow access to the configured supply.",
+      "no_usable_account": "No usable electricity supply was found.",
+      "reauth_successful": "Octopus credentials updated.",
+      "reconfigure_successful": "Octopus credentials updated."
     }
   },
   "entity": {
     "sensor": {
       "tariff_name": {
-        "name": "Tarifa"
+        "name": "Tariff"
       },
       "tariff_code": {
-        "name": "Código de tarifa"
+        "name": "Tariff code"
       },
       "tariff_valid_to": {
-        "name": "Tarifa válida hasta"
+        "name": "Tariff valid until"
       },
       "base_energy_price": {
-        "name": "Precio base energía"
+        "name": "Base energy price"
       },
       "current_energy_price": {
-        "name": "Precio actual energía"
+        "name": "Current energy price"
       },
       "power_price_period_1": {
-        "name": "Precio potencia periodo 1"
+        "name": "Power price period 1"
       },
       "power_price_period_2": {
-        "name": "Precio potencia periodo 2"
+        "name": "Power price period 2"
       },
       "surplus_rate": {
-        "name": "Compensación excedentes"
+        "name": "Surplus compensation"
       },
       "last_invoice_amount": {
-        "name": "Última factura"
+        "name": "Latest invoice"
       },
       "last_invoice_issued": {
-        "name": "Emisión última factura"
+        "name": "Latest invoice issued"
       },
       "last_invoice_period_start": {
-        "name": "Inicio periodo última factura"
+        "name": "Latest invoice period start"
       },
       "last_invoice_period_end": {
-        "name": "Fin periodo última factura"
+        "name": "Latest invoice period end"
       },
       "credit_balance": {
-        "name": "Saldo crédito"
+        "name": "Credit balance"
       },
       "week_consumption": {
-        "name": "Consumo últimos 7 días"
+        "name": "Consumption over the last 7 days"
       },
       "month_consumption": {
-        "name": "Consumo últimos 31 días"
+        "name": "Consumption over the last 31 days"
       },
       "measurement_points": {
-        "name": "Puntos de medición"
+        "name": "Measurement points"
       },
       "measurement_series": {
-        "name": "Series de medición"
+        "name": "Measurement series"
       },
       "invoices": {
-        "name": "Facturas"
+        "name": "Invoices"
       },
       "sun_club_credits": {
-        "name": "Créditos Sun Club"
+        "name": "Sun Club credits"
       },
       "referral_credits": {
-        "name": "Créditos referral"
+        "name": "Referral credits"
       },
       "solar_wallet_available_credit": {
-        "name": "Crédito disponible Solar Wallet"
+        "name": "Available Solar Wallet credit"
       },
       "solar_wallet_credit_left": {
-        "name": "Crédito restante Solar Wallet"
+        "name": "Remaining Solar Wallet credit"
       },
       "solar_wallet_relationships": {
-        "name": "Relaciones Solar Wallet"
+        "name": "Solar Wallet transfers"
       },
       "intelligent_go_eligible_device_types": {
-        "name": "Tipos de dispositivo Intelligent Go elegibles"
+        "name": "Eligible Intelligent Go device types"
       },
       "intelligent_go_device_status": {
-        "name": "Estado dispositivo Intelligent Go"
+        "name": "Intelligent Go device status"
       },
       "intelligent_go_planned_dispatches": {
-        "name": "Cargas planificadas Intelligent Go"
+        "name": "Planned Intelligent Go charges"
       },
       "last_complete_day_consumption": {
-        "name": "Consumo último día completo disponible"
+        "name": "Latest complete day's consumption"
       },
       "last_complete_day_api_cost": {
-        "name": "Coste API último día completo disponible"
+        "name": "Latest complete day's API cost"
       },
       "last_complete_day_estimated_cost": {
-        "name": "Coste estimado último día completo disponible"
+        "name": "Latest complete day's estimated cost"
       },
       "week_estimated_cost": {
-        "name": "Coste estimado últimos 7 días"
+        "name": "Estimated cost over the last 7 days"
       },
       "month_estimated_cost": {
-        "name": "Coste estimado últimos 31 días"
+        "name": "Estimated cost over the last 31 days"
       },
       "last_complete_day_period_total_consumption": {
-        "name": "Consumo último día por periodos total"
+        "name": "Latest day's total by period"
       },
       "last_complete_day_punta_consumption": {
-        "name": "Consumo último día punta"
+        "name": "Latest day's peak consumption"
       },
       "last_complete_day_llano_consumption": {
-        "name": "Consumo último día llano"
+        "name": "Latest day's shoulder consumption"
       },
       "last_complete_day_valle_consumption": {
-        "name": "Consumo último día valle"
+        "name": "Latest day's off-peak consumption"
       },
       "current_month_period_total_consumption": {
-        "name": "Consumo mes actual por periodos total"
+        "name": "This month's total by period"
       },
       "current_month_punta_consumption": {
-        "name": "Consumo mes actual punta"
+        "name": "This month's peak consumption"
       },
       "current_month_llano_consumption": {
-        "name": "Consumo mes actual llano"
+        "name": "This month's shoulder consumption"
       },
       "current_month_valle_consumption": {
-        "name": "Consumo mes actual valle"
+        "name": "This month's off-peak consumption"
       },
       "current_month_estimated_cost": {
-        "name": "Coste estimado mes actual"
+        "name": "This month's estimated cost"
       },
       "average_daily_consumption_7d": {
-        "name": "Consumo medio diario últimos 7 días"
+        "name": "Average daily consumption over the last 7 days"
       },
       "average_daily_consumption_31d": {
-        "name": "Consumo medio diario últimos 31 días"
+        "name": "Average daily consumption over the last 31 days"
       },
       "average_daily_estimated_cost_7d": {
-        "name": "Coste estimado medio diario últimos 7 días"
+        "name": "Average daily estimated cost over the last 7 days"
       },
       "average_daily_estimated_cost_31d": {
-        "name": "Coste estimado medio diario últimos 31 días"
+        "name": "Average daily estimated cost over the last 31 days"
+      },
+      "current_period": {
+        "name": "Current period",
+        "state": {
+          "punta": "Peak",
+          "llano": "Shoulder",
+          "valle": "Off-peak"
+        }
+      },
+      "next_price_change": {
+        "name": "Next price change"
+      },
+      "latest_measurement_date": {
+        "name": "Latest reading date"
+      },
+      "measurement_delay": {
+        "name": "Reading delay"
       }
     },
     "binary_sensor": {
       "sun_club_window": {
-        "name": "Ventana Sun Club"
+        "name": "Sun Club window"
       },
       "solar_wallet": {
         "name": "Solar Wallet"
       },
       "intelligent_go_device": {
-        "name": "Dispositivo Intelligent Go"
+        "name": "Intelligent Go device"
+      },
+      "data_problem": {
+        "name": "Data problem"
       }
     }
   },
   "services": {
     "get_invoice_document": {
-      "name": "Obtener documento de factura",
-      "description": "Devuelve bajo demanda una URL temporal de la factura. La URL puede contener datos sensibles y no se guarda como atributo de entidad.",
+      "name": "Get invoice document",
+      "description": "Returns a temporary download URL. Treat this URL as private.",
       "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
         "invoice_id_hash": {
-          "name": "Hash de factura",
-          "description": "Hash mostrado en el atributo recent_invoices del sensor de facturas."
+          "name": "Invoice hash",
+          "description": "The invoice identifier in the recent_invoices attribute."
         }
       }
     },
     "get_invoices": {
-      "name": "Obtener facturas",
-      "description": "Devuelve una lista redacted de facturas recientes sin URLs firmadas.",
+      "name": "Get invoices",
+      "description": "Lists recent invoices without internal identifiers or download URLs.",
       "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
         "limit": {
-          "name": "Límite",
-          "description": "Número máximo de facturas a devolver."
+          "name": "Limit",
+          "description": "Maximum number of invoices to return."
         }
       }
     },
     "get_latest_invoice_document": {
-      "name": "Obtener última factura",
-      "description": "Devuelve bajo demanda una URL temporal para el PDF de la factura más reciente."
+      "name": "Get latest invoice",
+      "description": "Returns a temporary PDF link for the latest invoice that has not been cancelled.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        }
+      }
     },
     "get_invoice_document_by_index": {
-      "name": "Obtener factura por índice",
-      "description": "Devuelve bajo demanda una URL temporal para una factura de recent_invoices usando su índice.",
+      "name": "Get invoice by index",
+      "description": "Returns a temporary PDF link for the selected recent invoice.",
       "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
         "index": {
-          "name": "Índice",
-          "description": "Índice mostrado en recent_invoices. 0 es la factura más reciente."
+          "name": "Index",
+          "description": "Starts at 0. Request a longer invoice list first to access older entries."
         }
       }
     },
     "get_measurements": {
-      "name": "Obtener mediciones",
-      "description": "Devuelve consumo, coste cuando Octopus lo expone y series agregadas para pintar gráficas o automatizaciones.",
+      "name": "Get measurements",
+      "description": "Returns daily or hourly readings from the start date up to, but excluding, the end date.",
       "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
         "start_date": {
-          "name": "Fecha inicial"
+          "name": "Start date",
+          "description": "Defaults to 31 days before the end date."
         },
         "end_date": {
-          "name": "Fecha final"
+          "name": "Exclusive end date",
+          "description": "For example, use May 1 to include all of April 30."
         },
         "frequency": {
-          "name": "Frecuencia"
+          "name": "Frequency"
         }
       }
     }
   },
   "exceptions": {
     "invoice_document_unavailable": {
-      "message": "El documento de factura no está disponible. Refresca la integración y vuelve a intentarlo."
+      "message": "The invoice is unavailable. Refresh the invoice list and try again."
     },
     "invoices_unavailable": {
-      "message": "No se pudieron obtener las facturas de Octopus."
+      "message": "Could not retrieve invoices from Octopus."
     },
     "measurements_unavailable": {
-      "message": "No se pudieron obtener las mediciones de Octopus."
+      "message": "Could not retrieve measurements from Octopus."
+    },
+    "invalid_date_range": {
+      "message": "The end date must be after the start date."
+    },
+    "select_entry": {
+      "message": "Select a loaded Octopus entry."
+    }
+  },
+  "selector": {
+    "frequency": {
+      "options": {
+        "day_interval": "Daily",
+        "hour_interval": "Hourly"
+      }
     }
   }
 }

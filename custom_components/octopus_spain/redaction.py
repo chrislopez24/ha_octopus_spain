@@ -10,12 +10,12 @@ from hashlib import sha256
 from typing import Any
 
 
-def stable_hash(value: str | None) -> str:
+def stable_hash(value: str | int | None) -> str:
     """Return a short stable hash for sensitive identifiers."""
 
-    if not value:
+    if value is None or value == "":
         return "unknown"
-    return sha256(value.encode("utf-8")).hexdigest()[:12]
+    return sha256(str(value).encode("utf-8")).hexdigest()[:12]
 
 
 def redact_sensitive_value(value: Any) -> Any:

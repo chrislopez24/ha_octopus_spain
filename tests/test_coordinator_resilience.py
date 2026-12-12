@@ -7,6 +7,8 @@ from custom_components.octopus_spain import api, coordinator
 def make_coordinator(previous=None):
     instance = object.__new__(coordinator.OctopusSpainCoordinator)
     instance.data = previous
+    instance._billing_ledger = "meter"
+    instance.selection = SimpleNamespace(ledger_number="meter")
     return instance
 
 

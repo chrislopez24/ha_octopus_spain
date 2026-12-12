@@ -1,5 +1,10 @@
 get_invoice_document:
   fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: octopus_spain
     invoice_id_hash:
       required: true
       example: "abc123def456"
@@ -61,18 +66,16 @@ get_measurements:
         date:
     end_date:
       required: false
-      description: "Fecha final exclusiva: 2026-05-01 devuelve datos hasta 2026-04-30 inclusive."
       example: "2026-05-01"
       selector:
         date:
     frequency:
       required: false
-      default: DAY_INTERVAL
-      example: DAY_INTERVAL
+      default: day_interval
+      example: day_interval
       selector:
         select:
+          translation_key: frequency
           options:
-            - label: Daily
-              value: DAY_INTERVAL
-            - label: Hourly
-              value: HOUR_INTERVAL
+            - day_interval
+            - hour_interval

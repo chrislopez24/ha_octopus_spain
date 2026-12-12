@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 from datetime import datetime
-from zoneinfo import ZoneInfo
-
-from homeassistant.components.binary_sensor import BinarySensorEntity, BinarySensorEntityDescription
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
+)
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import SUN_CLUB_END_HOUR, SUN_CLUB_START_HOUR
 from .coordinator import OctopusSpainCoordinator
 from .entity import OctopusSpainEntity
+from .measurements import MADRID
+from .pricing import sun_club_active, tariff_current
 
-MADRID = ZoneInfo("Europe/Madrid")
+PARALLEL_UPDATES = 0
 
 SUN_CLUB_DESCRIPTION = BinarySensorEntityDescription(
     key="sun_club_window",
@@ -31,6 +35,12 @@ INTELLIGENT_GO_DEVICE_DESCRIPTION = BinarySensorEntityDescription(
     translation_key="intelligent_go_device",
     icon="mdi:ev-plug-type2",
 )
+DATA_PROBLEM_DESCRIPTION = BinarySensorEntityDescription(
+    key="data_problem",
+    translation_key="data_problem",
+    device_class=BinarySensorDeviceClass.PROBLEM,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
 
 
 async def async_setup_entry(
@@ -46,6 +56,7 @@ async def async_setup_entry(
             OctopusSunClubWindowSensor(coordinator),
             OctopusSolarWalletSensor(coordinator),
             OctopusIntelligentGoDeviceSensor(coordinator),
+            OctopusDataProblemSensor(coordinator),
         ]
     )
 
@@ -65,12 +76,10 @@ class OctopusSunClubWindowSensor(OctopusSpainEntity, BinarySensorEntity):
         """Return true only for a contracted Sun Club product in its window."""
 
         tariff = self.coordinator.data.tariff if self.coordinator.data else {}
-        if not tariff:
-            return None
-        if not tariff.get("sun_club_enabled"):
-            return False
         now = datetime.now(MADRID)
-        return SUN_CLUB_START_HOUR <= now.hour < SUN_CLUB_END_HOUR
+        if not tariff or not tariff_current(tariff, now):
+            return None
+        return sun_club_active(tariff, now)
 
 
 class OctopusSolarWalletSensor(OctopusSpainEntity, BinarySensorEntity):
@@ -111,3 +120,32 @@ class OctopusIntelligentGoDeviceSensor(OctopusSpainEntity, BinarySensorEntity):
             return None
         device = intelligent_go.get("registered_device") or {}
         return bool(device.get("present"))
+
+
+class OctopusDataProblemSensor(OctopusSpainEntity, BinarySensorEntity):
+    """Distinguish failed requests and mismatches from normal publishing delay."""
+
+    entity_description = DATA_PROBLEM_DESCRIPTION
+
+    def __init__(self, coordinator: OctopusSpainCoordinator) -> None:
+        super().__init__(coordinator, DATA_PROBLEM_DESCRIPTION.key)
+
+    @property
+    def is_on(self) -> bool:
+        """Return whether a group failed, was truncated or could not be reconciled."""
+
+        return any(self.extra_state_attributes.values())
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        """Point to the affected section without exposing account details."""
+
+        data = self.coordinator.data
+        return {
+            "stale_sections": list(data.stale_sections),
+            "outside_agreement": not tariff_current(data.tariff, datetime.now(MADRID)),
+            "incomplete_hourly_days": data.measurements.get("incomplete_hourly_days", 0),
+            "truncated": bool(data.measurements.get("truncated")),
+            "hourly_truncated": bool(data.measurements.get("hourly_truncated")),
+            "credits_truncated": bool(data.credits.get("truncated")),
+        }

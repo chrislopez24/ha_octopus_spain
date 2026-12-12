@@ -16,7 +16,10 @@ def fake_jwt(exp: int) -> str:
 
 
 def test_redact_sensitive_value_hides_signed_urls_and_authorization_tokens():
-    assert redaction.redact_sensitive_value("https://example.invalid/file.pdf?X-Amz-Signature=secret") == "<redacted-url>"
+    assert (
+        redaction.redact_sensitive_value("https://example.invalid/file.pdf?X-Amz-Signature=secret")
+        == "<redacted-url>"
+    )
     assert redaction.redact_sensitive_value("Bearer abc.def.ghi") == "<redacted-token>"
 
 
@@ -25,15 +28,10 @@ def test_stable_hash_is_deterministic_and_short():
     assert len(redaction.stable_hash("sensitive-id")) == 12
 
 
-def test_service_date_range_defaults_to_closed_recent_window(monkeypatch):
-    class FakeDate(date):
-        @classmethod
-        def today(cls):
-            return cls(2026, 5, 3)
-
-    monkeypatch.setattr(service_helpers, "date", FakeDate)
-
-    result = service_helpers.service_date_range({})
+def test_service_date_range_defaults_to_closed_recent_window():
+    result = service_helpers.service_date_range(
+        {}, now=datetime(2026, 5, 3, 10, tzinfo=service_helpers.MADRID)
+    )
 
     assert result.end == date(2026, 5, 1)
     assert result.start == date(2026, 5, 1) - timedelta(days=31)
@@ -56,20 +54,27 @@ def test_measurement_variables_preserve_madrid_midnight_when_serialized():
     )
     start_at, end_at = service_helpers.madrid_midnight_range(date_range)
 
-    result = api.OctopusSpainClient._measurement_variables("property-id", start_at, end_at, "HOUR_INTERVAL", 24)
+    result = api.OctopusSpainClient._measurement_variables(
+        "property-id", start_at, end_at, "HOUR_INTERVAL", 24
+    )
 
-    assert datetime.fromisoformat(result["startAt"].replace("Z", "+00:00")).astimezone(
-        service_helpers.MADRID
-    ).isoformat() == "2026-05-01T00:00:00+02:00"
+    assert (
+        datetime.fromisoformat(result["startAt"].replace("Z", "+00:00"))
+        .astimezone(service_helpers.MADRID)
+        .isoformat()
+        == "2026-05-01T00:00:00+02:00"
+    )
 
 
 def measurement_edge(index: int) -> dict:
+    start = datetime(2025, 10, 1, tzinfo=service_helpers.MADRID).astimezone(timezone.utc)
+    start += timedelta(hours=index)
     return {
         "node": {
             "value": "1",
             "unit": "kwh",
-            "startAt": f"2025-10-01T{index % 24:02d}:00:00+02:00",
-            "endAt": f"2025-10-01T{(index + 1) % 24:02d}:00:00+02:00",
+            "startAt": start.astimezone(service_helpers.MADRID).isoformat(),
+            "endAt": (start + timedelta(hours=1)).astimezone(service_helpers.MADRID).isoformat(),
             "metaData": {"statistics": []},
         }
     }
@@ -125,7 +130,7 @@ def test_credits_follow_has_next_page_and_aggregate_all_pages(monkeypatch):
     result = asyncio.run(client.async_credits("account", "ledger"))
 
     assert [call["after"] for call in calls] == [None, "credit-cursor"]
-    assert all(call["fromDate"] == f"{date.today().year - 5}-01-01" for call in calls)
+    assert all(call["fromDate"] == f"{datetime.now(api.MADRID).year - 5}-01-01" for call in calls)
     assert result["count"] == 2
     assert result["reason_code_amounts"] == {"A": 1.0, "B": 2.0}
     assert result["truncated"] is False
@@ -263,8 +268,14 @@ def test_account_selection_rejects_ambiguous_multiple_accounts():
         "data": {
             "viewer": {
                 "accounts": [
-                    {"number": "A-1", "ledgers": [{"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "number": "L-1"}]},
-                    {"number": "A-2", "ledgers": [{"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "number": "L-2"}]},
+                    {
+                        "number": "A-1",
+                        "ledgers": [{"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "number": "L-1"}],
+                    },
+                    {
+                        "number": "A-2",
+                        "ledgers": [{"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "number": "L-2"}],
+                    },
                 ]
             }
         }
@@ -273,8 +284,18 @@ def test_account_selection_rejects_ambiguous_multiple_accounts():
         "data": {
             "viewer": {
                 "accounts": [
-                    {"number": "A-1", "properties": [{"id": "P-1", "electricitySupplyPoints": [{"activeAgreement": {"id": "AG-1"}}]}]},
-                    {"number": "A-2", "properties": [{"id": "P-2", "electricitySupplyPoints": [{"activeAgreement": {"id": "AG-2"}}]}]},
+                    {
+                        "number": "A-1",
+                        "properties": [
+                            {"id": "P-1", "electricitySupplyPoints": [{"activeAgreement": {"id": "AG-1"}}]}
+                        ],
+                    },
+                    {
+                        "number": "A-2",
+                        "properties": [
+                            {"id": "P-2", "electricitySupplyPoints": [{"activeAgreement": {"id": "AG-2"}}]}
+                        ],
+                    },
                 ]
             }
         }
@@ -325,8 +346,6 @@ def test_services_require_config_entry_id_when_multiple_entries_are_loaded():
         SimpleNamespace(entry_id="one", runtime_data=SimpleNamespace(name="one")),
         SimpleNamespace(entry_id="two", runtime_data=SimpleNamespace(name="two")),
     ]
-    hass = SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda _domain: entries))
-
     try:
         service_helpers.select_runtime_data(entries, {})
     except Exception as err:
@@ -404,6 +423,7 @@ def test_invoice_document_fetches_fresh_signed_url_on_demand():
 class FakeResponse:
     def __init__(self, *, status=200, json_result=None, json_error=None):
         self.status = status
+        self.headers = {}
         self._json_result = json_result
         self._json_error = json_error
 
@@ -430,6 +450,7 @@ def test_post_preserves_http_error_classification():
         (503, api.OctopusSpainTemporaryError),
     ]
     for status, expected in cases:
+
         async def post(*_args, **_kwargs):
             return FakeResponse(status=status)
 
@@ -445,28 +466,19 @@ def test_post_preserves_http_error_classification():
             raise AssertionError(f"HTTP {status} must map to {expected.__name__}")
 
 
-def test_post_normalizes_transport_timeout():
+def test_post_normalizes_transport_timeout(monkeypatch):
     class TimeoutSession:
         async def post(self, *_args, **_kwargs):
-            await asyncio.sleep(3600)
+            await asyncio.sleep(0)
 
     client = api.OctopusSpainClient(TimeoutSession(), "user@example.invalid", "secret")
-    original_wait_for = api.asyncio.wait_for
-
-    async def immediate_timeout(awaitable, timeout):
-        awaitable.close()
-        raise asyncio.TimeoutError
-
-    api.asyncio.wait_for = immediate_timeout
+    monkeypatch.setattr(api, "REQUEST_TIMEOUT_SECONDS", 0)
     try:
-        try:
-            asyncio.run(client._post({"operationName": "Test"}, include_auth=False))
-        except api.OctopusSpainError as err:
-            assert str(err) == "Cannot connect to Octopus"
-        else:
-            raise AssertionError("Timeout must be normalized")
-    finally:
-        api.asyncio.wait_for = original_wait_for
+        asyncio.run(client._post({"operationName": "Test"}, include_auth=False))
+    except api.OctopusSpainError as err:
+        assert str(err) == "Cannot connect to Octopus"
+    else:
+        raise AssertionError("Timeout must be normalized")
 
 
 def test_post_normalizes_invalid_json_response():
@@ -497,11 +509,7 @@ def test_expired_jwt_graphql_error_is_classified_as_auth_error():
 
 def test_graphql_permission_error_is_not_classified_as_auth():
     client = api.OctopusSpainClient(session=None, email="user@example.invalid", password="secret")
-    payload = {
-        "errors": [
-            {"message": "Permission denied", "extensions": {"code": "PERMISSION_DENIED"}}
-        ]
-    }
+    payload = {"errors": [{"message": "Permission denied", "extensions": {"code": "PERMISSION_DENIED"}}]}
 
     try:
         client._handle_graphql_response("OptionalFeature", payload)
@@ -566,7 +574,13 @@ def test_graphql_uses_refresh_token_when_current_jwt_is_missing(monkeypatch):
     calls = []
 
     async def fake_post(payload, include_auth):
-        calls.append((payload["operationName"], include_auth, payload["variables"]["input"] if not include_auth else None))
+        calls.append(
+            (
+                payload["operationName"],
+                include_auth,
+                payload["variables"]["input"] if not include_auth else None,
+            )
+        )
         if not include_auth:
             return {
                 "data": {

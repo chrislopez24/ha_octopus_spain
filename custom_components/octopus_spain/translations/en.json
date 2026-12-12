@@ -1,0 +1,318 @@
+{
+  "title": "Octopus Energy Spain",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Octopus Energy Spain",
+        "description": "Sign in with your Octopus Energy Spain credentials. Home Assistant stores them in this entry and keeps access tokens in memory.",
+        "data": {
+          "email": "Email address",
+          "password": "Password"
+        }
+      },
+      "account": {
+        "title": "Choose a supply",
+        "description": "Choose an electricity supply by its account and property references. Repeat the setup to add another one.",
+        "data": {
+          "selection": "Account and property"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Octopus again",
+        "description": "The session expired or your credentials are no longer valid.",
+        "data": {
+          "email": "Email address",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Change Octopus credentials",
+        "description": "Use credentials for the same supply to keep existing entities and their history.",
+        "data": {
+          "email": "Email address",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to Octopus Energy Spain.",
+      "invalid_auth": "Invalid credentials.",
+      "no_usable_account": "No usable electricity supply was found.",
+      "rate_limited": "Octopus has temporarily limited requests. Try again in a few minutes."
+    },
+    "abort": {
+      "already_configured": "This supply is already configured.",
+      "wrong_account": "These credentials do not allow access to the configured supply.",
+      "no_usable_account": "No usable electricity supply was found.",
+      "reauth_successful": "Octopus credentials updated.",
+      "reconfigure_successful": "Octopus credentials updated."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "tariff_name": {
+        "name": "Tariff"
+      },
+      "tariff_code": {
+        "name": "Tariff code"
+      },
+      "tariff_valid_to": {
+        "name": "Tariff valid until"
+      },
+      "base_energy_price": {
+        "name": "Base energy price"
+      },
+      "current_energy_price": {
+        "name": "Current energy price"
+      },
+      "power_price_period_1": {
+        "name": "Power price period 1"
+      },
+      "power_price_period_2": {
+        "name": "Power price period 2"
+      },
+      "surplus_rate": {
+        "name": "Surplus compensation"
+      },
+      "last_invoice_amount": {
+        "name": "Latest invoice"
+      },
+      "last_invoice_issued": {
+        "name": "Latest invoice issued"
+      },
+      "last_invoice_period_start": {
+        "name": "Latest invoice period start"
+      },
+      "last_invoice_period_end": {
+        "name": "Latest invoice period end"
+      },
+      "credit_balance": {
+        "name": "Credit balance"
+      },
+      "week_consumption": {
+        "name": "Consumption over the last 7 days"
+      },
+      "month_consumption": {
+        "name": "Consumption over the last 31 days"
+      },
+      "measurement_points": {
+        "name": "Measurement points"
+      },
+      "measurement_series": {
+        "name": "Measurement series"
+      },
+      "invoices": {
+        "name": "Invoices"
+      },
+      "sun_club_credits": {
+        "name": "Sun Club credits"
+      },
+      "referral_credits": {
+        "name": "Referral credits"
+      },
+      "solar_wallet_available_credit": {
+        "name": "Available Solar Wallet credit"
+      },
+      "solar_wallet_credit_left": {
+        "name": "Remaining Solar Wallet credit"
+      },
+      "solar_wallet_relationships": {
+        "name": "Solar Wallet transfers"
+      },
+      "intelligent_go_eligible_device_types": {
+        "name": "Eligible Intelligent Go device types"
+      },
+      "intelligent_go_device_status": {
+        "name": "Intelligent Go device status"
+      },
+      "intelligent_go_planned_dispatches": {
+        "name": "Planned Intelligent Go charges"
+      },
+      "last_complete_day_consumption": {
+        "name": "Latest complete day's consumption"
+      },
+      "last_complete_day_api_cost": {
+        "name": "Latest complete day's API cost"
+      },
+      "last_complete_day_estimated_cost": {
+        "name": "Latest complete day's estimated cost"
+      },
+      "week_estimated_cost": {
+        "name": "Estimated cost over the last 7 days"
+      },
+      "month_estimated_cost": {
+        "name": "Estimated cost over the last 31 days"
+      },
+      "last_complete_day_period_total_consumption": {
+        "name": "Latest day's total by period"
+      },
+      "last_complete_day_punta_consumption": {
+        "name": "Latest day's peak consumption"
+      },
+      "last_complete_day_llano_consumption": {
+        "name": "Latest day's shoulder consumption"
+      },
+      "last_complete_day_valle_consumption": {
+        "name": "Latest day's off-peak consumption"
+      },
+      "current_month_period_total_consumption": {
+        "name": "This month's total by period"
+      },
+      "current_month_punta_consumption": {
+        "name": "This month's peak consumption"
+      },
+      "current_month_llano_consumption": {
+        "name": "This month's shoulder consumption"
+      },
+      "current_month_valle_consumption": {
+        "name": "This month's off-peak consumption"
+      },
+      "current_month_estimated_cost": {
+        "name": "This month's estimated cost"
+      },
+      "average_daily_consumption_7d": {
+        "name": "Average daily consumption over the last 7 days"
+      },
+      "average_daily_consumption_31d": {
+        "name": "Average daily consumption over the last 31 days"
+      },
+      "average_daily_estimated_cost_7d": {
+        "name": "Average daily estimated cost over the last 7 days"
+      },
+      "average_daily_estimated_cost_31d": {
+        "name": "Average daily estimated cost over the last 31 days"
+      },
+      "current_period": {
+        "name": "Current period",
+        "state": {
+          "punta": "Peak",
+          "llano": "Shoulder",
+          "valle": "Off-peak"
+        }
+      },
+      "next_price_change": {
+        "name": "Next price change"
+      },
+      "latest_measurement_date": {
+        "name": "Latest reading date"
+      },
+      "measurement_delay": {
+        "name": "Reading delay"
+      }
+    },
+    "binary_sensor": {
+      "sun_club_window": {
+        "name": "Sun Club window"
+      },
+      "solar_wallet": {
+        "name": "Solar Wallet"
+      },
+      "intelligent_go_device": {
+        "name": "Intelligent Go device"
+      },
+      "data_problem": {
+        "name": "Data problem"
+      }
+    }
+  },
+  "services": {
+    "get_invoice_document": {
+      "name": "Get invoice document",
+      "description": "Returns a temporary download URL. Treat this URL as private.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
+        "invoice_id_hash": {
+          "name": "Invoice hash",
+          "description": "The invoice identifier in the recent_invoices attribute."
+        }
+      }
+    },
+    "get_invoices": {
+      "name": "Get invoices",
+      "description": "Lists recent invoices without internal identifiers or download URLs.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximum number of invoices to return."
+        }
+      }
+    },
+    "get_latest_invoice_document": {
+      "name": "Get latest invoice",
+      "description": "Returns a temporary PDF link for the latest invoice that has not been cancelled.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        }
+      }
+    },
+    "get_invoice_document_by_index": {
+      "name": "Get invoice by index",
+      "description": "Returns a temporary PDF link for the selected recent invoice.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
+        "index": {
+          "name": "Index",
+          "description": "Starts at 0. Request a longer invoice list first to access older entries."
+        }
+      }
+    },
+    "get_measurements": {
+      "name": "Get measurements",
+      "description": "Returns daily or hourly readings from the start date up to, but excluding, the end date.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Supply",
+          "description": "Select an Octopus entry if you have multiple supplies."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "Defaults to 31 days before the end date."
+        },
+        "end_date": {
+          "name": "Exclusive end date",
+          "description": "For example, use May 1 to include all of April 30."
+        },
+        "frequency": {
+          "name": "Frequency"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invoice_document_unavailable": {
+      "message": "The invoice is unavailable. Refresh the invoice list and try again."
+    },
+    "invoices_unavailable": {
+      "message": "Could not retrieve invoices from Octopus."
+    },
+    "measurements_unavailable": {
+      "message": "Could not retrieve measurements from Octopus."
+    },
+    "invalid_date_range": {
+      "message": "The end date must be after the start date."
+    },
+    "select_entry": {
+      "message": "Select a loaded Octopus entry."
+    }
+  },
+  "selector": {
+    "frequency": {
+      "options": {
+        "day_interval": "Daily",
+        "hour_interval": "Hourly"
+      }
+    }
+  }
+}

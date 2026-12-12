@@ -4,24 +4,32 @@
     "step": {
       "user": {
         "title": "Conectar con Octopus Energy Spain",
-        "description": "Introduce tus credenciales de Octopus. Home Assistant guardará email y contraseña en la entrada de configuración; el token temporal de Kraken se mantiene solo en memoria.",
+        "description": "Usa tu correo y contraseña de Octopus Energy España. Home Assistant los conservará en esta entrada. Los tokens de acceso se mantienen en memoria.",
         "data": {
-          "email": "Email",
+          "email": "Correo electrónico",
           "password": "Contraseña"
         }
       },
       "account": {
-        "title": "Seleccionar cuenta y propiedad",
-        "description": "Selecciona explícitamente el suministro eléctrico que quieres configurar. Solo se muestran hashes redacted.",
+        "title": "Elegir suministro",
+        "description": "Selecciona el suministro que quieres añadir. Las dos referencias abreviadas corresponden a la cuenta y a la vivienda. Puedes repetir la configuración para añadir otro suministro.",
         "data": {
-          "selection": "Cuenta y propiedad"
+          "selection": "Cuenta y vivienda"
         }
       },
       "reauth_confirm": {
         "title": "Actualizar credenciales de Octopus",
         "description": "La sesión de Octopus ha caducado o las credenciales ya no son válidas.",
         "data": {
-          "email": "Email",
+          "email": "Correo electrónico",
+          "password": "Contraseña"
+        }
+      },
+      "reconfigure": {
+        "title": "Cambiar credenciales de Octopus",
+        "description": "Introduce las credenciales del mismo suministro para conservar las entidades y su historial.",
+        "data": {
+          "email": "Correo electrónico",
           "password": "Contraseña"
         }
       }
@@ -30,11 +38,14 @@
       "cannot_connect": "No se pudo conectar con Octopus Energy Spain.",
       "invalid_auth": "Credenciales no válidas.",
       "no_usable_account": "No se encontró una cuenta eléctrica utilizable.",
-      "multiple_accounts": "Hay varias cuentas o propiedades utilizables. Configura una entrada separada con una selección explícita."
+      "rate_limited": "Octopus ha limitado temporalmente las consultas. Vuelve a intentarlo en unos minutos."
     },
     "abort": {
-      "already_configured": "Esta cuenta de Octopus ya está configurada.",
-      "wrong_account": "Las credenciales pertenecen a otra cuenta de Octopus."
+      "already_configured": "Este suministro de Octopus ya está configurado.",
+      "wrong_account": "Estas credenciales no dan acceso al suministro configurado.",
+      "no_usable_account": "No se encontró una cuenta eléctrica utilizable.",
+      "reauth_successful": "Se han actualizado las credenciales de Octopus.",
+      "reconfigure_successful": "Se han actualizado las credenciales de Octopus."
     }
   },
   "entity": {
@@ -170,6 +181,23 @@
       },
       "average_daily_estimated_cost_31d": {
         "name": "Coste estimado medio diario últimos 31 días"
+      },
+      "current_period": {
+        "name": "Periodo actual",
+        "state": {
+          "punta": "Punta",
+          "llano": "Llano",
+          "valle": "Valle"
+        }
+      },
+      "next_price_change": {
+        "name": "Próximo cambio de precio"
+      },
+      "latest_measurement_date": {
+        "name": "Fecha de última lectura"
+      },
+      "measurement_delay": {
+        "name": "Retraso de lecturas"
       }
     },
     "binary_sensor": {
@@ -181,6 +209,9 @@
       },
       "intelligent_go_device": {
         "name": "Dispositivo Intelligent Go"
+      },
+      "data_problem": {
+        "name": "Problema de datos"
       }
     }
   },
@@ -189,6 +220,10 @@
       "name": "Obtener documento de factura",
       "description": "Devuelve bajo demanda una URL temporal de la factura. La URL puede contener datos sensibles y no se guarda como atributo de entidad.",
       "fields": {
+        "config_entry_id": {
+          "name": "Suministro",
+          "description": "Selecciona la entrada de Octopus si tienes varios suministros configurados."
+        },
         "invoice_id_hash": {
           "name": "Hash de factura",
           "description": "Hash mostrado en el atributo recent_invoices del sensor de facturas."
@@ -197,8 +232,12 @@
     },
     "get_invoices": {
       "name": "Obtener facturas",
-      "description": "Devuelve una lista redacted de facturas recientes sin URLs firmadas.",
+      "description": "Devuelve las facturas recientes sin identificadores privados ni enlaces de descarga.",
       "fields": {
+        "config_entry_id": {
+          "name": "Suministro",
+          "description": "Selecciona la entrada de Octopus si tienes varios suministros configurados."
+        },
         "limit": {
           "name": "Límite",
           "description": "Número máximo de facturas a devolver."
@@ -207,27 +246,43 @@
     },
     "get_latest_invoice_document": {
       "name": "Obtener última factura",
-      "description": "Devuelve bajo demanda una URL temporal para el PDF de la factura más reciente."
+      "description": "Devuelve un enlace temporal al PDF de la factura más reciente sin anular.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Suministro",
+          "description": "Selecciona la entrada de Octopus si tienes varios suministros configurados."
+        }
+      }
     },
     "get_invoice_document_by_index": {
       "name": "Obtener factura por índice",
       "description": "Devuelve bajo demanda una URL temporal para una factura de recent_invoices usando su índice.",
       "fields": {
+        "config_entry_id": {
+          "name": "Suministro",
+          "description": "Selecciona la entrada de Octopus si tienes varios suministros configurados."
+        },
         "index": {
           "name": "Índice",
-          "description": "Índice mostrado en recent_invoices. 0 es la factura más reciente."
+          "description": "El índice empieza en 0. Para acceder a facturas más antiguas, consulta antes la lista ampliada."
         }
       }
     },
     "get_measurements": {
       "name": "Obtener mediciones",
-      "description": "Devuelve consumo, coste cuando Octopus lo expone y series agregadas para pintar gráficas o automatizaciones.",
+      "description": "Consulta lecturas por día o por hora. La fecha inicial se incluye y la fecha final queda fuera del intervalo.",
       "fields": {
+        "config_entry_id": {
+          "name": "Suministro",
+          "description": "Selecciona la entrada de Octopus si tienes varios suministros configurados."
+        },
         "start_date": {
-          "name": "Fecha inicial"
+          "name": "Fecha inicial",
+          "description": "Si se omite, se consultan los 31 días anteriores a la fecha final."
         },
         "end_date": {
-          "name": "Fecha final"
+          "name": "Fecha final exclusiva",
+          "description": "Por ejemplo, usa el 1 de mayo para incluir todo el 30 de abril."
         },
         "frequency": {
           "name": "Frecuencia"
@@ -244,6 +299,20 @@
     },
     "measurements_unavailable": {
       "message": "No se pudieron obtener las mediciones de Octopus."
+    },
+    "invalid_date_range": {
+      "message": "La fecha final debe ser posterior a la inicial."
+    },
+    "select_entry": {
+      "message": "Selecciona una entrada de Octopus que esté cargada."
+    }
+  },
+  "selector": {
+    "frequency": {
+      "options": {
+        "day_interval": "Por día",
+        "hour_interval": "Por hora"
+      }
     }
   }
 }

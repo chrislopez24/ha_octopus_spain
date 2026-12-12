@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -20,15 +21,21 @@ class DateRange:
     end: date
 
 
-def service_date_range(data: dict[str, Any]) -> DateRange:
+def service_date_range(data: Mapping[str, Any], *, now: datetime | None = None) -> DateRange:
     """Return a half-open [start_date, end_date) range used by services."""
 
-    end = data.get("end_date") or date.today() - timedelta(days=CLOSED_DATA_DELAY_DAYS)
-    start = data.get("start_date") or end - timedelta(days=DEFAULT_HISTORY_DAYS)
+    today = (now or datetime.now(MADRID)).astimezone(MADRID).date()
+    end = data.get("end_date") or today - timedelta(days=CLOSED_DATA_DELAY_DAYS)
+    try:
+        start = data.get("start_date") or end - timedelta(days=DEFAULT_HISTORY_DAYS)
+    except OverflowError as err:
+        raise ValueError("Invalid date range") from err
+    if start >= end:
+        raise ValueError("end_date must be after start_date")
     return DateRange(start=start, end=end)
 
 
-def select_runtime_data(entries: list[Any], data: dict[str, Any]) -> Any:
+def select_runtime_data(entries: list[Any], data: Mapping[str, Any]) -> Any:
     """Select one loaded runtime, rejecting an ambiguous service target."""
 
     loaded = [entry for entry in entries if getattr(entry, "runtime_data", None) is not None]

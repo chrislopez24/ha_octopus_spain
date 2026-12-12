@@ -1,4 +1,4 @@
-"""Config flow for Octopus Energy Spain."""
+"""Configuration and credential renewal for Octopus Energy Spain."""
 
 from __future__ import annotations
 
@@ -9,11 +9,15 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
-from .api import OctopusSpainAuthError, OctopusSpainClient, OctopusSpainError
+from .api import (
+    OctopusSpainAuthError,
+    OctopusSpainClient,
+    OctopusSpainError,
+    OctopusSpainRateLimitError,
+)
 from .const import (
     CONF_ACCOUNT_HASH,
     CONF_ACCOUNT_NUMBER,
@@ -21,21 +25,21 @@ from .const import (
     CONF_LEDGER_NUMBER,
     CONF_PROPERTY_HASH,
     CONF_PROPERTY_ID,
+    CONF_SUPPLY_KEY,
     DOMAIN,
+    NAME,
 )
 
 
 def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
-    defaults = defaults or {}
+    """Never send a submitted password back to the browser on an error."""
+
     return vol.Schema(
         {
-            vol.Required(CONF_EMAIL, default=defaults.get(CONF_EMAIL, "")): TextSelector(
+            vol.Required(CONF_EMAIL, default=(defaults or {}).get(CONF_EMAIL, "")): TextSelector(
                 TextSelectorConfig(type=TextSelectorType.EMAIL)
             ),
-            vol.Required(
-                CONF_PASSWORD,
-                default=defaults.get(CONF_PASSWORD, vol.UNDEFINED),
-            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+            vol.Required(CONF_PASSWORD): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
         }
     )
 
@@ -45,16 +49,14 @@ def _selection_unique_id(data: dict[str, Any]) -> str:
 
 
 async def _validate_input(hass: HomeAssistant, user_input: dict[str, Any]) -> list[dict[str, Any]]:
-    client = OctopusSpainClient(
-        async_get_clientsession(hass),
-        user_input[CONF_EMAIL],
-        user_input[CONF_PASSWORD],
-    )
+    email = user_input[CONF_EMAIL].strip()
+    password = user_input[CONF_PASSWORD]
+    client = OctopusSpainClient(async_get_clientsession(hass), email, password)
     selections = await client.async_validate_login()
     return [
         {
-            CONF_EMAIL: user_input[CONF_EMAIL],
-            CONF_PASSWORD: user_input[CONF_PASSWORD],
+            CONF_EMAIL: email,
+            CONF_PASSWORD: password,
             CONF_ACCOUNT_NUMBER: selection.account_number,
             CONF_PROPERTY_ID: selection.property_id,
             CONF_LEDGER_NUMBER: selection.ledger_number,
@@ -67,98 +69,106 @@ async def _validate_input(hass: HomeAssistant, user_input: dict[str, Any]) -> li
 
 
 class OctopusSpainConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle the Octopus Energy Spain config flow."""
+    """Connect an electricity supply or renew credentials for that same supply."""
 
     VERSION = 1
 
     def __init__(self) -> None:
         self._selection_candidates: list[dict[str, Any]] = []
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Handle a flow initialized by the user."""
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Handle initial setup."""
 
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            try:
-                selections = await _validate_input(self.hass, user_input)
-                if not selections:
-                    errors["base"] = "no_usable_account"
-                    return self.async_show_form(step_id="user", data_schema=_schema(user_input), errors=errors)
-                if len(selections) > 1:
-                    self._selection_candidates = selections
-                    return await self.async_step_account()
-                data = selections[0]
-            except OctopusSpainAuthError:
-                errors["base"] = "invalid_auth"
-            except OctopusSpainError:
-                errors["base"] = "cannot_connect"
-            else:
-                await self.async_set_unique_id(_selection_unique_id(data))
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(title="Octopus Energy Spain", data=data)
-
-        return self.async_show_form(step_id="user", data_schema=_schema(user_input), errors=errors)
+        return await self._async_credentials("user", user_input)
 
     async def async_step_account(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Let the user explicitly choose an account/property pair."""
+    ) -> config_entries.ConfigFlowResult:
+        """Present only the candidate supplies validated by this flow."""
 
         choices = {
-            str(index): f"Cuenta {data[CONF_ACCOUNT_HASH]} · Propiedad {data[CONF_PROPERTY_HASH]}"
+            str(index): f"{data[CONF_ACCOUNT_HASH]} · {data[CONF_PROPERTY_HASH]}"
             for index, data in enumerate(self._selection_candidates)
         }
         if user_input is not None:
-            index = int(user_input["selection"])
-            if index < 0 or index >= len(self._selection_candidates):
+            selection = user_input.get("selection")
+            if not isinstance(selection, str) or selection not in choices:
                 return self.async_abort(reason="no_usable_account")
-            data = self._selection_candidates[index]
-            await self.async_set_unique_id(_selection_unique_id(data))
-            self._abort_if_unique_id_configured()
-            return self.async_create_entry(title="Octopus Energy Spain", data=data)
+            return await self._async_create_supply(self._selection_candidates[int(selection)])
         return self.async_show_form(
             step_id="account",
             data_schema=vol.Schema({vol.Required("selection"): vol.In(choices)}),
         )
 
-    async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
-        """Handle reauthentication requested by the coordinator."""
+    async def _async_create_supply(self, data: dict[str, Any]) -> config_entries.ConfigFlowResult:
+        """Keep legacy account-only entries from being added a second time."""
 
-        self._reauth_entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        key = _selection_unique_id(data)
+        await self.async_set_unique_id(key)
+        self._abort_if_unique_id_configured()
+        self._async_abort_entries_match(
+            {CONF_ACCOUNT_HASH: data[CONF_ACCOUNT_HASH], CONF_PROPERTY_HASH: data[CONF_PROPERTY_HASH]}
+        )
+        title = f"{NAME} · {data[CONF_PROPERTY_HASH]}" if self._selection_candidates else NAME
+        return self.async_create_entry(title=title, data={**data, CONF_SUPPLY_KEY: key})
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> config_entries.ConfigFlowResult:
+        """Start reauthentication after a rejected login."""
+
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Confirm new credentials for an existing entry."""
+    ) -> config_entries.ConfigFlowResult:
+        """Update expired credentials."""
 
+        return await self._async_credentials("reauth_confirm", user_input, self._get_reauth_entry())
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Change login details without removing entities or their history."""
+
+        return await self._async_credentials("reconfigure", user_input, self._get_reconfigure_entry())
+
+    async def _async_credentials(
+        self,
+        step: str,
+        user_input: dict[str, Any] | None,
+        entry: config_entries.ConfigEntry | None = None,
+    ) -> config_entries.ConfigFlowResult:
         errors: dict[str, str] = {}
-        entry = self._reauth_entry
-        defaults = {CONF_EMAIL: entry.data.get(CONF_EMAIL, "")} if entry else {}
-        if user_input is not None and entry is not None:
-            merged_input = {**user_input, CONF_EMAIL: user_input.get(CONF_EMAIL) or defaults[CONF_EMAIL]}
+        if user_input is not None:
             try:
-                selections = await _validate_input(self.hass, merged_input)
-                matching = [
-                    data
-                    for data in selections
-                    if data[CONF_ACCOUNT_HASH] == entry.data.get(CONF_ACCOUNT_HASH)
-                    and data[CONF_PROPERTY_HASH] == entry.data.get(CONF_PROPERTY_HASH)
-                ]
-                if not matching:
-                    return self.async_abort(reason="wrong_account")
-                data = matching[0]
+                selections = await _validate_input(self.hass, user_input)
             except OctopusSpainAuthError:
                 errors["base"] = "invalid_auth"
+            except OctopusSpainRateLimitError:
+                errors["base"] = "rate_limited"
             except OctopusSpainError:
                 errors["base"] = "cannot_connect"
             else:
-                await self.async_set_unique_id(_selection_unique_id(data))
-                self._abort_if_unique_id_mismatch(reason="wrong_account")
-                return self.async_update_reload_and_abort(entry, data_updates=data)
+                if entry is not None:
+                    for data in selections:
+                        if data[CONF_ACCOUNT_HASH] == entry.data.get(CONF_ACCOUNT_HASH) and data[
+                            CONF_PROPERTY_HASH
+                        ] == entry.data.get(CONF_PROPERTY_HASH):
+                            # Entries created before 0.0.11 have an account-only unique ID.
+                            key = _selection_unique_id(data)
+                            if entry.unique_id == data[CONF_ACCOUNT_HASH]:
+                                key = entry.unique_id
+                            await self.async_set_unique_id(key)
+                            self._abort_if_unique_id_mismatch(reason="wrong_account")
+                            return self.async_update_reload_and_abort(entry, data_updates=data)
+                    return self.async_abort(reason="wrong_account")
+                if len(selections) == 1:
+                    return await self._async_create_supply(selections[0])
+                if selections:
+                    self._selection_candidates = selections
+                    return await self.async_step_account()
+                errors["base"] = "no_usable_account"
 
-        return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=_schema(defaults),
-            errors=errors,
-        )
+        defaults = user_input or ({CONF_EMAIL: entry.data[CONF_EMAIL]} if entry else {})
+        return self.async_show_form(step_id=step, data_schema=_schema(defaults), errors=errors)

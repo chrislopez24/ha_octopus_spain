@@ -44,6 +44,7 @@ class OctopusData:
     measurements: dict[str, Any] = field(default_factory=dict)
     solar_wallet: dict[str, Any] = field(default_factory=dict)
     intelligent_go: dict[str, Any] = field(default_factory=dict)
+    stale_sections: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)

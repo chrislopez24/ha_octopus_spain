@@ -76,11 +76,26 @@ def test_estimated_sun_club_costs_are_derived_from_hourly_consumption():
 
 def test_sun_club_discount_applies_only_inside_window_for_eligible_product():
     daily_points = [
-        {"start_at": "2026-04-01T00:00:00+02:00", "end_at": "2026-04-02T00:00:00+02:00", "value": 2, "unit": "kwh"}
+        {
+            "start_at": "2026-04-01T00:00:00+02:00",
+            "end_at": "2026-04-02T00:00:00+02:00",
+            "value": 2,
+            "unit": "kwh",
+        }
     ]
     hourly_points = [
-        {"start_at": "2026-04-01T11:00:00+02:00", "end_at": "2026-04-01T12:00:00+02:00", "value": 1, "unit": "kwh"},
-        {"start_at": "2026-04-01T12:00:00+02:00", "end_at": "2026-04-01T13:00:00+02:00", "value": 1, "unit": "kwh"},
+        {
+            "start_at": "2026-04-01T11:00:00+02:00",
+            "end_at": "2026-04-01T12:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-04-01T12:00:00+02:00",
+            "end_at": "2026-04-01T13:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
     ]
 
     result = measurements.estimated_energy_costs_from_hourly(
@@ -98,12 +113,32 @@ def test_sun_club_discount_applies_only_inside_window_for_eligible_product():
 
 def test_multiperiod_costs_use_punta_llano_and_valle_on_weekdays():
     daily_points = [
-        {"start_at": "2026-04-01T00:00:00+02:00", "end_at": "2026-04-02T00:00:00+02:00", "value": 3, "unit": "kwh"}
+        {
+            "start_at": "2026-04-01T00:00:00+02:00",
+            "end_at": "2026-04-02T00:00:00+02:00",
+            "value": 3,
+            "unit": "kwh",
+        }
     ]
     hourly_points = [
-        {"start_at": "2026-04-01T10:00:00+02:00", "end_at": "2026-04-01T11:00:00+02:00", "value": 1, "unit": "kwh"},
-        {"start_at": "2026-04-01T14:00:00+02:00", "end_at": "2026-04-01T15:00:00+02:00", "value": 1, "unit": "kwh"},
-        {"start_at": "2026-04-01T03:00:00+02:00", "end_at": "2026-04-01T04:00:00+02:00", "value": 1, "unit": "kwh"},
+        {
+            "start_at": "2026-04-01T10:00:00+02:00",
+            "end_at": "2026-04-01T11:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-04-01T14:00:00+02:00",
+            "end_at": "2026-04-01T15:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-04-01T03:00:00+02:00",
+            "end_at": "2026-04-01T04:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
     ]
 
     result = measurements.estimated_energy_costs_from_hourly(
@@ -121,11 +156,26 @@ def test_multiperiod_costs_use_punta_llano_and_valle_on_weekdays():
 
 def test_weekends_use_valle_and_non_sun_club_accounts_never_get_discount():
     daily_points = [
-        {"start_at": "2026-04-04T00:00:00+02:00", "end_at": "2026-04-05T00:00:00+02:00", "value": 2, "unit": "kwh"}
+        {
+            "start_at": "2026-04-04T00:00:00+02:00",
+            "end_at": "2026-04-05T00:00:00+02:00",
+            "value": 2,
+            "unit": "kwh",
+        }
     ]
     hourly_points = [
-        {"start_at": "2026-04-04T10:00:00+02:00", "end_at": "2026-04-04T11:00:00+02:00", "value": 1, "unit": "kwh"},
-        {"start_at": "2026-04-04T14:00:00+02:00", "end_at": "2026-04-04T15:00:00+02:00", "value": 1, "unit": "kwh"},
+        {
+            "start_at": "2026-04-04T10:00:00+02:00",
+            "end_at": "2026-04-04T11:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-04-04T14:00:00+02:00",
+            "end_at": "2026-04-04T15:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
     ]
 
     result = measurements.estimated_energy_costs_from_hourly(
@@ -259,8 +309,18 @@ def test_tariff_mapper_does_not_infer_sun_club_from_unrelated_product():
 
 def test_hourly_measurement_totals_keep_hourly_points_for_services():
     points = [
-        {"start_at": "2026-04-01T10:00:00+02:00", "end_at": "2026-04-01T11:00:00+02:00", "value": 2, "unit": "kwh"},
-        {"start_at": "2026-04-01T14:00:00+02:00", "end_at": "2026-04-01T15:00:00+02:00", "value": 3, "unit": "kwh"},
+        {
+            "start_at": "2026-04-01T10:00:00+02:00",
+            "end_at": "2026-04-01T11:00:00+02:00",
+            "value": 2,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-04-01T14:00:00+02:00",
+            "end_at": "2026-04-01T15:00:00+02:00",
+            "value": 3,
+            "unit": "kwh",
+        },
     ]
 
     result = mappers.measurement_totals(points)
@@ -272,21 +332,41 @@ def test_hourly_measurement_totals_keep_hourly_points_for_services():
 
 def test_hourly_chart_series_are_bucketed_for_dashboard_bars():
     points = [
-        {"start_at": "2026-04-01T00:00:00+02:00", "end_at": "2026-04-01T01:00:00+02:00", "value": 1, "unit": "kwh"},
-        {"start_at": "2026-04-01T10:00:00+02:00", "end_at": "2026-04-01T11:00:00+02:00", "value": 2, "unit": "kwh"},
-        {"start_at": "2026-04-01T14:00:00+02:00", "end_at": "2026-04-01T15:00:00+02:00", "value": 3, "unit": "kwh"},
-        {"start_at": "2026-05-01T14:00:00+02:00", "end_at": "2026-05-01T15:00:00+02:00", "value": 4, "unit": "kwh"},
+        {
+            "start_at": "2026-04-01T00:00:00+02:00",
+            "end_at": "2026-04-01T01:00:00+02:00",
+            "value": 1,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-04-01T10:00:00+02:00",
+            "end_at": "2026-04-01T11:00:00+02:00",
+            "value": 2,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-04-01T14:00:00+02:00",
+            "end_at": "2026-04-01T15:00:00+02:00",
+            "value": 3,
+            "unit": "kwh",
+        },
+        {
+            "start_at": "2026-05-01T14:00:00+02:00",
+            "end_at": "2026-05-01T15:00:00+02:00",
+            "value": 4,
+            "unit": "kwh",
+        },
     ]
 
     result = measurements.measurement_period_series(points)
 
     assert result["daily"] == [
         {"date": "2026-04-01", "total_kwh": 6.0, "punta_kwh": 2.0, "llano_kwh": 3.0, "valle_kwh": 1.0},
-        {"date": "2026-05-01", "total_kwh": 4.0, "punta_kwh": 0.0, "llano_kwh": 4.0, "valle_kwh": 0.0},
+        {"date": "2026-05-01", "total_kwh": 4.0, "punta_kwh": 0.0, "llano_kwh": 0.0, "valle_kwh": 4.0},
     ]
     assert result["monthly"] == [
         {"period": "2026-04", "total_kwh": 6.0, "punta_kwh": 2.0, "llano_kwh": 3.0, "valle_kwh": 1.0},
-        {"period": "2026-05", "total_kwh": 4.0, "punta_kwh": 0.0, "llano_kwh": 4.0, "valle_kwh": 0.0},
+        {"period": "2026-05", "total_kwh": 4.0, "punta_kwh": 0.0, "llano_kwh": 0.0, "valle_kwh": 4.0},
     ]
 
 
@@ -370,9 +450,7 @@ def test_ledger_balance_is_converted_from_minor_units_to_euros():
         {
             "data": {
                 "accountBillingInfo": {
-                    "ledgers": [
-                        {"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "balance": -13622}
-                    ]
+                    "ledgers": [{"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "balance": -13622}]
                 }
             }
         },
@@ -462,13 +540,7 @@ def test_solar_wallet_fields_are_redacted_and_exposed_in_euros():
 
 def test_solar_wallet_is_absent_without_a_solar_wallet_ledger():
     payload = {
-        "data": {
-            "account": {
-                "ledgers": [
-                    {"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "balance": -500}
-                ]
-            }
-        }
+        "data": {"account": {"ledgers": [{"ledgerType": "SPAIN_ELECTRICITY_LEDGER", "balance": -500}]}}
     }
 
     result = mappers.summarize_solar_wallet(payload)

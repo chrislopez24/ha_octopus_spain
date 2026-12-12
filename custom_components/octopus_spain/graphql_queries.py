@@ -18,6 +18,46 @@ mutation obtainKrakenToken($input: ObtainJSONWebTokenInput!) {
 }
 """
 
+VIEWER_SUPPLIES_QUERY = """
+query ViewerSupplies {
+  viewer {
+    accounts {
+      ... on Account {
+        number
+        ledgers {
+          ledgerType
+          number
+        }
+        properties {
+          id
+          electricitySupplyPoints {
+            activeAgreement {
+              id
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+LEDGER_AGREEMENTS_QUERY = """
+query LedgerAgreements($accountNumber: String!) {
+  account(accountNumber: $accountNumber) {
+    ledgers {
+      number
+      ledgerType
+      agreements(first: 100) {
+        edges {
+          node { id }
+        }
+      }
+    }
+  }
+}
+"""
+
 VIEWER_ACCOUNT_QUERY = """
 query ViewerAccount {
   viewer {
@@ -113,8 +153,6 @@ query Agreement($id: ID!) {
         variableTermWithTaxes
         fixedTermUnits
         variableTermUnits
-        dailyFee
-        dailyFeeWithTaxes
         surplusRate
       }
       params
@@ -124,9 +162,9 @@ query Agreement($id: ID!) {
 """
 
 BILLING_INFO_QUERY = """
-query BillingInfo($accountNumber: String!) {
+query BillingInfo($accountNumber: String!, $ledgerNumber: String!) {
   accountBillingInfo(accountNumber: $accountNumber) {
-    ledgers {
+    ledgers(ledgerNumber: $ledgerNumber) {
       ledgerType
       balance
       statementsWithDetails(first: 1) {
@@ -148,15 +186,11 @@ BILLS_QUERY = """
 query Bills($accountNumber: String!, $ledgerNumber: String!, $first: Int!, $after: String) {
   account(accountNumber: $accountNumber) {
     ledgers(ledgerNumber: $ledgerNumber) {
-      number
-      ledgerType
-      supportsInvoices
       invoices(first: $first, after: $after, orderBy: FINALIZED_AT_DESC) {
         edges {
           node {
             id
             number
-            pdfUrl
             consumptionStartDate: earliestChargeAt
             consumptionEndDate: latestChargeAt
             invoicedAmount
@@ -169,7 +203,6 @@ query Bills($accountNumber: String!, $ledgerNumber: String!, $first: Int!, $afte
         }
         pageInfo {
           hasNextPage
-          endCursor
         }
       }
     }
@@ -181,9 +214,6 @@ BILL_QUERY = """
 query Bill($accountNumber: String!, $ledgerNumber: String!, $statementId: Int!, $after: String) {
   account(accountNumber: $accountNumber) {
     ledgers(ledgerNumber: $ledgerNumber) {
-      number
-      ledgerType
-      supportsInvoices
       statements(first: 1, after: $after, statementId: $statementId) {
         edges {
           node {
@@ -218,7 +248,6 @@ query AccountCreditsQuery($accountNumber: String!, $ledgerNumber: String, $fromD
           node {
             __typename
             ... on Credit {
-              id
               amounts {
                 gross
               }
@@ -341,8 +370,7 @@ query getAccountMeasurements(
   $first: Int!
   $after: String
   $utilityFilters: [UtilityFiltersInput!]
-  $startOn: Date
-  $endOn: Date
+  $includeCosts: Boolean!
   $startAt: DateTime
   $endAt: DateTime
   $timezone: String
@@ -352,8 +380,6 @@ query getAccountMeasurements(
       first: $first
       after: $after
       utilityFilters: $utilityFilters
-      startOn: $startOn
-      endOn: $endOn
       startAt: $startAt
       endAt: $endAt
       timezone: $timezone
@@ -370,14 +396,11 @@ query getAccountMeasurements(
           ... on IntervalMeasurementType {
             startAt
             endAt
-            durationInSeconds
           }
-          metaData {
+          metaData @include(if: $includeCosts) {
             statistics {
+              type
               costExclTax {
-                pricePerUnit {
-                  amount
-                }
                 costCurrency
                 estimatedAmount
               }
@@ -385,10 +408,6 @@ query getAccountMeasurements(
                 costCurrency
                 estimatedAmount
               }
-              value
-              description
-              label
-              type
             }
           }
         }
