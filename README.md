@@ -26,6 +26,15 @@ Para instalar manualmente, descarga el [ZIP de la versión](https://github.com/c
 - Las entidades existentes conservan sus identificadores. Si dos entradas antiguas compartían identificadores, la que ya tenía las entidades registradas los conserva y la otra recibe identificadores propios.
 - Los consumos anteriores pueden cambiar al corregir la agrupación de periodos. No se reescribe el historial. Los acumulados móviles y los importes históricos dejan de anunciarse como mediciones instantáneas. Las series y listas extensas se mantienen en el estado actual y quedan fuera de las nuevas copias del historial.
 
+#### Avisos de estadísticas tras la actualización
+
+Si Home Assistant ya guardaba estadísticas, puede mostrar dos avisos para un mismo sensor en **Ajustes → Sistema → Reparaciones**.
+
+- **La unidad ha cambiado.** Si la unidad anterior era `€`, la nueva es `EUR` y los valores ya estaban en euros, elige **Actualizar los valores de las estadísticas históricas de ‘€’ a ‘EUR’, sin convertir**. Solo cambia la etiqueta. Esta opción no corrige importes antiguos guardados en céntimos.
+- **Ya no tiene una clase de estado.** Home Assistant deja de calcular estadísticas a largo plazo para esos consumos, medias e importes. El sensor sigue actualizándose y su historial de estados se conserva según la configuración de Recorder. Pulsa **Cerrar** para conservar las estadísticas antiguas. **Eliminar** las borra permanentemente. Antes de hacerlo, comprueba los gráficos que las usan y guarda una copia que incluya la base de datos.
+
+Los precios unitarios mantienen sus estadísticas. Consulta los [criterios de Home Assistant para las clases de estado](https://contributors.home-assistant.io/core/entities/sensor/#state-classes) y la [diferencia entre historial y estadísticas](https://www.home-assistant.io/integrations/history/).
+
 ## Tarjetas incluidas
 
 En **Ajustes → Paneles → ⋮ → Recursos**, registra este recurso una sola vez como **Módulo JavaScript**. Es posible que debas habilitar el modo avanzado de tu perfil para ver los recursos.
