@@ -1,655 +1,327 @@
 #!/usr/bin/env python3
-"""Probe all Octopus Spain GraphQL operations needed by the HA integration.
-
-Reads .env credentials. Writes a redacted JSON report to docs/. The report must
-not contain credentials, account numbers, CUPS, addresses, invoice amounts,
-transaction amounts, tokens, cookies, or signed URLs.
-"""
+"""Check the current integration and exploratory queries and write a redacted local JSON report."""
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timedelta, timezone
+from collections.abc import Awaitable
+from datetime import UTC, datetime, time, timedelta
 import json
-from pathlib import Path
-import sys
 from typing import Any
 
 import aiohttp
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __package__:
+    from . import smoke_test_api as smoke
+else:
+    import smoke_test_api as smoke
 
-from smoke_test_api import (
-    AGREEMENT_QUERY,
-    BILLING_INFO_QUERY,
-    BILLS_QUERY,
-    CREDITS_QUERY,
-    GRAPHQL_ENDPOINT,
-    VIEWER_ACCOUNT_QUERY,
-    VIEWER_PROPERTY_QUERY,
-    count_credits,
-    count_invoices,
-    first_statement,
-    load_env,
-    login,
-    require_credentials,
-    select_default,
-)
+from _octopus_spain_tools import api, graphql_queries as queries, mappers  # noqa: E402
+from _octopus_spain_tools.const import DASHBOARD_DAYS, INVOICE_CACHE_LIMIT  # noqa: E402
+from _octopus_spain_tools.pricing import measurement_prices  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[1]
-REPORT_PATH = ROOT / "docs" / "octopus-spain-api-probe-results.json"
-
-VIEWER_SAFE_QUERY = """
-query Viewer {
-  viewer {
-    preferences {
-      isOptedInToOfferMessages
-    }
-    accounts {
-      ... on Account {
-        createdAt
-        accountType
-        properties {
-          id
-          electricitySupplyPoints {
-            status
-            selfConsumptionCode
-          }
-          gasSupplyPoints {
-            status
-          }
-        }
-      }
-    }
-  }
-}
-"""
-
-LINKED_SUPPLY_SAFE_QUERY = """
-query LinkedSupplyPointAccounts {
-  viewer {
-    accounts {
-      ... on Account {
-        properties {
-          electricitySupplyPoints {
-            id
-          }
-          gasSupplyPoints {
-            id
-          }
-        }
-      }
-    }
-  }
-}
-"""
-
-DEVICES_QUERY = """
-query getDevices($accountNumber: String!) {
-  devices(accountNumber: $accountNumber) {
-    deviceType
-    status {
-      current
-    }
-  }
-}
-"""
-
-REFERRALS_SAFE_QUERY = """
-query AccountReferrals($accountNumber: String!, $before: String, $after: String, $first: Int, $status: ReferralStatus) {
-  account(accountNumber: $accountNumber) {
-    referrals(before: $before, after: $after, first: $first, status: $status) {
-      edgeCount
-      pageInfo {
-        hasNextPage
-        hasPreviousPage
-        startCursor
-        endCursor
-      }
-      totalCount
-    }
-    activeReferralSchemes {
-      domestic {
-        referralUrl
-      }
-    }
-  }
-}
-"""
-
-MEASUREMENTS_QUERY = """
-query getAccountMeasurements(
-  $propertyId: ID!
-  $first: Int!
-  $after: String
-  $utilityFilters: [UtilityFiltersInput!]
-  $startOn: Date
-  $endOn: Date
-  $startAt: DateTime
-  $endAt: DateTime
-  $timezone: String
-) {
-  property(id: $propertyId) {
-    measurements(
-      first: $first
-      after: $after
-      utilityFilters: $utilityFilters
-      startOn: $startOn
-      endOn: $endOn
-      startAt: $startAt
-      endAt: $endAt
-      timezone: $timezone
-    ) {
-      pageInfo {
-        hasNextPage
-        endCursor
-      }
-      totalCount
-      edges {
-        node {
-          value
-          unit
-          ... on IntervalMeasurementType {
-            startAt
-            endAt
-            durationInSeconds
-          }
-          metaData {
-            statistics {
-              costExclTax {
-                pricePerUnit {
-                  amount
-                }
-                costCurrency
-                estimatedAmount
-              }
-              costInclTax {
-                costCurrency
-                estimatedAmount
-              }
-              value
-              description
-              label
-              type
-            }
-          }
-        }
-      }
-    }
-  }
-}
-"""
-
-BILL_QUERY = """
-query Bill($accountNumber: String!, $ledgerNumber: String!, $statementId: Int!, $after: String) {
-  account(accountNumber: $accountNumber) {
-    ledgers(ledgerNumber: $ledgerNumber) {
-      number
-      ledgerType
-      supportsInvoices
-      statements(first: 1, after: $after, statementId: $statementId) {
-        edges {
-          node {
-            id
-            pdfUrl
-          }
-        }
-      }
-      invoices(first: 1, after: $after, invoiceId: $statementId) {
-        edges {
-          node {
-            id
-            pdfUrl
-          }
-        }
-      }
-    }
-  }
-}
-"""
+REPORT_PATH = smoke.ROOT / "docs" / "octopus-spain-api-probe-results.json"
+OPTIONAL_FEATURES = {"SolarWallet", "KrakenFlex", "KrakenFlexDispatches"}
 
 
-def iso_z(dt: datetime) -> str:
-    """Return ISO datetime with Z suffix."""
+def dashboard_window(now: datetime) -> tuple[datetime, datetime]:
+    """Match the coordinator's half-open Madrid window, including DST changes."""
 
-    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def operation_result(status: str, **extra: Any) -> dict[str, Any]:
-    """Build a redacted operation result."""
-
-    return {"status": status, **extra}
-
-
-async def raw_graphql(
-    session: aiohttp.ClientSession,
-    token: str,
-    operation_name: str,
-    query: str,
-    variables: dict[str, Any],
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Return data or a safe error object."""
-
-    headers = {"content-type": "application/json", "authorization": token}
-    payload = {"operationName": operation_name, "query": query, "variables": variables}
-    try:
-        async with session.post(GRAPHQL_ENDPOINT, json=payload, headers=headers, timeout=30) as response:
-            text = await response.text()
-            try:
-                body = json.loads(text) if text else {}
-            except json.JSONDecodeError:
-                body = {}
-            if response.status >= 400:
-                return None, {"kind": "http", "status": response.status}
-    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-        return None, {"kind": "transport", "class": err.__class__.__name__}
-    errors = body.get("errors") or []
-    if errors:
-        first = errors[0] if isinstance(errors[0], dict) else {}
-        return None, {
-            "kind": "graphql",
-            "code": (first.get("extensions") or {}).get("code"),
-            "message_class": classify_message(str(first.get("message", "graphql_error"))),
-        }
-    return body, None
-
-
-def classify_message(message: str) -> str:
-    lowered = message.lower()
-    if "auth" in lowered or "token" in lowered or "permission" in lowered:
-        return "authentication_or_permission"
-    if "cannot query field" in lowered:
-        return "schema_field_error"
-    if "invalid" in lowered:
-        return "invalid_request"
-    return "graphql_error"
-
-
-def summarize_viewer(payload: dict[str, Any]) -> dict[str, Any]:
-    viewer = (payload.get("data") or {}).get("viewer") or {}
-    accounts = viewer.get("accounts") or []
-    property_count = sum(len(account.get("properties") or []) for account in accounts)
-    electricity_count = sum(
-        len(prop.get("electricitySupplyPoints") or [])
-        for account in accounts
-        for prop in account.get("properties") or []
-    )
-    gas_count = sum(
-        len(prop.get("gasSupplyPoints") or [])
-        for account in accounts
-        for prop in account.get("properties") or []
-    )
-    return {
-        "accounts_count": len(accounts),
-        "properties_count": property_count,
-        "electricity_supply_points_count": electricity_count,
-        "gas_supply_points_count": gas_count,
-        "preferences_present": bool(viewer.get("preferences")),
-    }
-
-
-def summarize_account(payload: dict[str, Any]) -> dict[str, Any]:
-    accounts = (((payload.get("data") or {}).get("viewer") or {}).get("accounts")) or []
-    ledgers = [ledger for account in accounts for ledger in account.get("ledgers") or []]
-    return {
-        "accounts_count": len(accounts),
-        "ledger_types": sorted({ledger.get("ledgerType") for ledger in ledgers if ledger.get("ledgerType")}),
-        "ledgers_count": len(ledgers),
-        "balances_present": sum(1 for ledger in ledgers if ledger.get("balance") is not None),
-    }
-
-
-def summarize_property(payload: dict[str, Any]) -> dict[str, Any]:
-    accounts = (((payload.get("data") or {}).get("viewer") or {}).get("accounts")) or []
-    props = [prop for account in accounts for prop in account.get("properties") or []]
-    active_agreements = sum(
-        1
-        for prop in props
-        for sp in prop.get("electricitySupplyPoints") or []
-        if sp.get("activeAgreement")
-    )
-    return {"properties_count": len(props), "active_electricity_agreements_count": active_agreements}
-
-
-def summarize_agreement(payload: dict[str, Any]) -> dict[str, Any]:
-    agreement = ((payload.get("data") or {}).get("agreement")) or {}
-    product = agreement.get("product") or {}
-    prices = product.get("prices") or {}
-    return {
-        "agreement_present": bool(agreement),
-        "product_name_present": bool(product.get("displayName")),
-        "product_code_present": bool(product.get("code")),
-        "valid_to_present": bool(agreement.get("validTo")),
-        "variable_terms_count": len(prices.get("variableTerm") or []),
-        "variable_terms_with_taxes_count": len(prices.get("variableTermWithTaxes") or []),
-        "fixed_terms_count": len(prices.get("fixedTerm") or []),
-        "fixed_terms_with_taxes_count": len(prices.get("fixedTermWithTaxes") or []),
-        "sun_club_product_marker_present": "sunclub" in " ".join(
-            str(value)
-            for value in (product.get("code"), product.get("params"))
-        ).lower().replace("-", "").replace("_", ""),
-        "surplus_rate_present": prices.get("surplusRate") is not None,
-    }
-
-
-def summarize_billing(payload: dict[str, Any]) -> dict[str, Any]:
-    info = ((payload.get("data") or {}).get("accountBillingInfo")) or {}
-    ledgers = info.get("ledgers") or []
-    statement = first_statement(payload)
-    return {
-        "ledgers_count": len(ledgers),
-        "statement_edges_count": sum(len(((ledger.get("statementsWithDetails") or {}).get("edges")) or []) for ledger in ledgers),
-        "last_statement_amount_present": statement.get("amount") is not None,
-        "last_statement_issued_present": bool(statement.get("issuedDate")),
-    }
-
-
-def summarize_bills(payload: dict[str, Any]) -> dict[str, Any]:
-    invoice_count, document_count = count_invoices(payload)
-    ledgers = (((payload.get("data") or {}).get("account") or {}).get("ledgers")) or []
-    page_info = (((ledgers[0].get("invoices") or {}).get("pageInfo")) if ledgers else {}) or {}
-    return {
-        "invoice_edges_count": invoice_count,
-        "invoice_documents_count": document_count,
-        "has_next_page": bool(page_info.get("hasNextPage")),
-        "end_cursor_present": bool(page_info.get("endCursor")),
-    }
-
-
-def first_invoice_id(payload: dict[str, Any]) -> int | None:
-    ledgers = (((payload.get("data") or {}).get("account") or {}).get("ledgers")) or []
-    edges = (((ledgers[0].get("invoices") or {}).get("edges")) if ledgers else []) or []
-    node = (edges[0].get("node") or {}) if edges else {}
-    invoice_id = node.get("id")
-    return int(invoice_id) if invoice_id is not None else None
-
-
-def summarize_bill(payload: dict[str, Any]) -> dict[str, Any]:
-    ledgers = (((payload.get("data") or {}).get("account") or {}).get("ledgers")) or []
-    ledger = ledgers[0] if ledgers else {}
-    statement_edges = ((ledger.get("statements") or {}).get("edges")) or []
-    invoice_edges = ((ledger.get("invoices") or {}).get("edges")) or []
-    invoice_node = (invoice_edges[0].get("node") or {}) if invoice_edges else {}
-    statement_node = (statement_edges[0].get("node") or {}) if statement_edges else {}
-    return {
-        "statement_edges_count": len(statement_edges),
-        "invoice_edges_count": len(invoice_edges),
-        "pdf_url_present": bool(invoice_node.get("pdfUrl") or statement_node.get("pdfUrl")),
-    }
+    end = datetime.combine(now.astimezone(api.MADRID).date(), time.min, api.MADRID)
+    return end - timedelta(days=DASHBOARD_DAYS), end
 
 
 def summarize_credits(payload: dict[str, Any]) -> dict[str, Any]:
-    ledgers = (((payload.get("data") or {}).get("account") or {}).get("ledgers")) or []
-    edges = ((((ledgers[0] if ledgers else {}).get("transactions") or {}).get("edges")) or [])
-    reason_counts: dict[str, int] = {}
-    for edge in edges:
-        node = edge.get("node") or {}
-        if node.get("__typename") != "Credit":
-            continue
-        reason = node.get("reasonCode") or "unknown"
-        reason_counts[reason] = reason_counts.get(reason, 0) + 1
-    return {"credit_edges_count": count_credits(payload), "reason_code_counts": reason_counts}
+    """Count credit types in memory. Do not copy upstream keys into the report."""
 
-
-def summarize_devices(payload: dict[str, Any]) -> dict[str, Any]:
-    devices = (payload.get("data") or {}).get("devices") or []
-    return {
-        "devices_count": len(devices),
-        "device_types": sorted({device.get("deviceType") for device in devices if device.get("deviceType")}),
-        "status_present_count": sum(1 for device in devices if (device.get("status") or {}).get("current") is not None),
-    }
-
-
-def summarize_referrals(payload: dict[str, Any]) -> dict[str, Any]:
-    account = ((payload.get("data") or {}).get("account")) or {}
-    referrals = account.get("referrals") or {}
-    schemes = account.get("activeReferralSchemes") or {}
-    return {
-        "total_count_present": referrals.get("totalCount") is not None,
-        "edge_count_present": referrals.get("edgeCount") is not None,
-        "referral_url_present": bool(((schemes.get("domestic") or {}).get("referralUrl"))),
-    }
-
-
-def summarize_linked_supply(payload: dict[str, Any]) -> dict[str, Any]:
-    accounts = (((payload.get("data") or {}).get("viewer") or {}).get("accounts")) or []
-    electricity_ids = sum(
-        len(prop.get("electricitySupplyPoints") or [])
-        for account in accounts
-        for prop in account.get("properties") or []
-    )
-    gas_ids = sum(
-        len(prop.get("gasSupplyPoints") or [])
-        for account in accounts
-        for prop in account.get("properties") or []
-    )
-    return {"electricity_supply_point_ids_count": electricity_ids, "gas_supply_point_ids_count": gas_ids}
+    ledgers = payload["data"]["account"]["ledgers"]
+    if len(ledgers) != 1:
+        raise smoke.SmokeError("ambiguous_ledger")
+    summary = mappers.summarize_credits(payload)
+    return {"credit_edges_count": summary["count"], "reason_code_counts": summary["reason_code_counts"]}
 
 
 def summarize_measurements(payload: dict[str, Any]) -> dict[str, Any]:
-    connection = (((payload.get("data") or {}).get("property") or {}).get("measurements") or {})
-    measurements = connection.get("edges") or []
-    first_node = (measurements[0].get("node") or {}) if measurements else {}
-    last_node = (measurements[-1].get("node") or {}) if measurements else {}
-    stats = ((first_node.get("metaData") or {}).get("statistics")) or []
-    units = sorted({(edge.get("node") or {}).get("unit") for edge in measurements if (edge.get("node") or {}).get("unit")})
+    """Describe a measurement page using flags, counters and known units only."""
+
+    connection = payload["data"]["property"]["measurements"]
+    nodes = [edge["node"] for edge in connection["edges"]]
+    statistics = [
+        stat
+        for node in nodes
+        for stat in (node.get("metaData") or {}).get("statistics") or []
+        if isinstance(stat, dict)
+    ]
+    units = {str(node.get("unit")).lower() for node in nodes}
     return {
-        "edges_count": len(measurements),
-        "total_count_present": connection.get("totalCount") is not None,
-        "has_next_page": (connection.get("pageInfo") or {}).get("hasNextPage"),
-        "end_cursor_present": bool((connection.get("pageInfo") or {}).get("endCursor")),
-        "units": units,
-        "unit_present": bool(first_node.get("unit")),
-        "first_interval_start_present": bool(first_node.get("startAt")),
-        "last_interval_end_present": bool(last_node.get("endAt")),
-        "statistics_count_first_edge": len(stats),
-        "statistics_any_present": any(((edge.get("node") or {}).get("metaData") or {}).get("statistics") for edge in measurements),
+        "edges_count": len(nodes),
+        "units": sorted(units.intersection({"kwh", "wh"})),
+        "unexpected_unit": bool(units.difference({"kwh", "wh"})),
+        "statistics_any_present": bool(statistics),
         "cost_incl_tax_present": any(
-            (stat.get("costInclTax") or {}).get("estimatedAmount") is not None
-            for edge in measurements
-            for stat in (((edge.get("node") or {}).get("metaData") or {}).get("statistics") or [])
+            (stat.get("costInclTax") or {}).get("estimatedAmount") is not None for stat in statistics
         ),
         "cost_excl_tax_present": any(
-            (stat.get("costExclTax") or {}).get("estimatedAmount") is not None
-            for edge in measurements
-            for stat in (((edge.get("node") or {}).get("metaData") or {}).get("statistics") or [])
+            (stat.get("costExclTax") or {}).get("estimatedAmount") is not None for stat in statistics
         ),
+        "total_count_present": connection.get("totalCount") is not None,
+        "end_cursor_present": bool((connection.get("pageInfo") or {}).get("endCursor")),
     }
 
 
-async def probe_operation(
-    report: dict[str, Any],
-    session: aiohttp.ClientSession,
-    token: str,
-    label: str,
-    operation_name: str,
-    query: str,
-    variables: dict[str, Any],
-    summarize,
-) -> dict[str, Any] | None:
-    payload, error = await raw_graphql(session, token, operation_name, query, variables)
-    if error:
-        report["operations"][label] = operation_result("failed", operation_name=operation_name, error=error)
-        return None
-    report["operations"][label] = operation_result("ok", operation_name=operation_name, **summarize(payload or {}))
-    return payload
+def _exploratory_summary(operation: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Only numeric counts and presence flags from these probes are publishable."""
+
+    data = payload["data"]
+    if operation == "Viewer":
+        summary = mappers.summarize_viewer(payload)
+        return {key: value for key, value in summary.items() if key.endswith("_count")}
+    if operation == "LinkedSupplyPointAccounts":
+        return mappers.summarize_linked_supply(payload)
+    if operation == "getDevices":
+        devices = data["devices"] or []
+        return {
+            "devices_count": len(devices),
+            "status_present_count": sum(bool((row.get("status") or {}).get("current")) for row in devices),
+        }
+    if operation == "AccountReferrals":
+        summary = mappers.summarize_referrals(payload)
+        return {
+            "total_count_present": summary["total_count"] is not None,
+            "edge_count_present": summary["edge_count"] is not None,
+            "referral_url_present": summary["referral_url_available"],
+        }
+    if operation == "ViewerAccount":
+        accounts = data["viewer"]["accounts"]
+        ledgers = [row for account in accounts for row in account.get("ledgers") or []]
+        return {
+            "accounts_count": len(accounts),
+            "ledgers_count": len(ledgers),
+            "balances_present": sum(row.get("balance") is not None for row in ledgers),
+        }
+    if operation == "ViewerProperty":
+        props = [prop for account in data["viewer"]["accounts"] for prop in account.get("properties") or []]
+        return {
+            "properties_count": len(props),
+            "active_electricity_agreements_count": sum(
+                bool(supply.get("activeAgreement"))
+                for prop in props
+                for supply in prop.get("electricitySupplyPoints") or []
+            ),
+        }
+    return {}
 
 
-async def main() -> int:
-    email, password = require_credentials(load_env(ROOT / ".env"))
-    report: dict[str, Any] = {
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "endpoint": GRAPHQL_ENDPOINT,
-        "operations": {},
-        "notes": [],
-    }
-    async with aiohttp.ClientSession() as session:
+class ProbeClient(api.OctopusSpainClient):
+    """Observe production queries, including automatic pagination and optional dispatches."""
+
+    def __init__(self, session: aiohttp.ClientSession, email: str, password: str) -> None:
+        super().__init__(session, email, password)
+        self.operations: dict[str, dict[str, Any]] = {}
+
+    def _record_error(self, label: str, error: Exception) -> None:
+        optional = label in OPTIONAL_FEATURES and isinstance(error, api.OctopusSpainPermissionError)
+        self.operations[label] = {
+            "status": "unavailable" if optional else "failed",
+            "error": smoke.error_kind(error),
+        }
+
+    async def async_graphql(
+        self, operation_name: str, query: str, variables: dict[str, Any]
+    ) -> dict[str, Any]:
+        label = operation_name
+        if operation_name == "getAccountMeasurements":
+            frequency = variables["utilityFilters"][0]["electricityFilters"]["readingFrequencyType"]
+            period = "Daily" if frequency == "DAY_INTERVAL" else "Hourly"
+            label = f"getAccountMeasurements{period}Consumption"
         try:
-            token = await login(session, email, password)
-        except Exception as err:
-            report["operations"]["obtainKrakenToken"] = operation_result(
-                "failed", error={"kind": "auth", "class": err.__class__.__name__}
-            )
-            REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-            return 1
-        report["operations"]["obtainKrakenToken"] = operation_result("ok", token_returned=True)
+            payload = await super().async_graphql(operation_name, query, variables)
+            record = self.operations.setdefault(label, {"status": "ok", "requests": 0})
+            record["requests"] += 1
+            if operation_name == "getAccountMeasurements":
+                page = summarize_measurements(payload)
+                record["edges_count"] = record.get("edges_count", 0) + page.pop("edges_count")
+                record["units"] = sorted(set(record.get("units", [])) | set(page.pop("units")))
+                for key, present in page.items():
+                    record[key] = record.get(key, False) or present
+                record["costs_requested"] = bool(variables["includeCosts"])
+            elif operation_name == "AccountCreditsQuery":
+                page = summarize_credits(payload)
+                record["credit_edges_count"] = (
+                    record.get("credit_edges_count", 0) + page["credit_edges_count"]
+                )
+            else:
+                record.update(_exploratory_summary(operation_name, payload))
+            return payload
+        except Exception as error:
+            self._record_error(label, error)
+            raise
 
-        account_payload = await probe_operation(report, session, token, "ViewerAccount", "ViewerAccount", VIEWER_ACCOUNT_QUERY, {}, summarize_account)
-        property_payload = await probe_operation(report, session, token, "ViewerProperty", "ViewerProperty", VIEWER_PROPERTY_QUERY, {}, summarize_property)
-        await probe_operation(report, session, token, "ViewerSafe", "Viewer", VIEWER_SAFE_QUERY, {}, summarize_viewer)
-        await probe_operation(report, session, token, "LinkedSupplyPointAccountsSafe", "LinkedSupplyPointAccounts", LINKED_SUPPLY_SAFE_QUERY, {}, summarize_linked_supply)
+    async def check(self, label: str, request: Awaitable[Any]) -> Any:
+        """Continue independent probes after failures, except on auth or throttling."""
 
-        if not account_payload or not property_payload:
-            REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-            return 1
+        try:
+            result = await request
+        except Exception as error:
+            self._record_error(label, error)
+            if isinstance(error, (api.OctopusSpainAuthError, api.OctopusSpainRateLimitError)):
+                raise
+            return None
+        self.operations.setdefault(label, {"status": "ok"})
+        return result
 
-        selection = select_default(account_payload, property_payload)
+
+async def _explore(client: ProbeClient, account: str) -> None:
+    """Check optional schema surfaces that should stay out of automatic polling."""
+
+    for label, query, variables in (
+        ("ViewerAccount", queries.VIEWER_ACCOUNT_QUERY, {}),
+        ("ViewerProperty", queries.VIEWER_PROPERTY_QUERY, {}),
+        ("Viewer", queries.VIEWER_SAFE_QUERY, {}),
+        ("LinkedSupplyPointAccounts", queries.LINKED_SUPPLY_SAFE_QUERY, {}),
+        ("getDevices", queries.DEVICES_QUERY, {"accountNumber": account}),
+        ("AccountReferrals", queries.REFERRALS_SAFE_QUERY, {"accountNumber": account, "first": 5}),
+    ):
+        await client.check(label, client.async_graphql(label, query, variables))
+
+
+async def _map_supply(
+    client: ProbeClient, selection: smoke.AccountSelection, now: datetime
+) -> dict[str, Any]:
+    """Exercise the actual HA data mappers without exporting their private values."""
+
+    account, ledger = selection.account_number, selection.ledger_number
+    agreement = await client.check("Agreement", client.async_agreement(selection.agreement_id))
+    billing = await client.check("BillingInfo", client.async_billing_info(account, ledger))
+    invoices = await client.check("Bills", client.async_bills(account, ledger, INVOICE_CACHE_LIMIT))
+    credits = await client.check("AccountCreditsQuery", client.async_credits(account, ledger))
+    solar = await client.check("SolarWallet", client.async_solar_wallet(account, ledger))
+    go = await client.check("KrakenFlex", client.async_intelligent_go(account, selection.property_id))
+
+    downloadable = [row for row in invoices or [] if row["document_available"] and not row["annulled"]]
+    if downloadable:
+        document = await client.check(
+            "Bill", client.async_get_invoice_document(downloadable[0]["invoice_id_hash"])
+        )
+        if document:
+            client.operations["Bill"]["pdf_url_present"] = bool(document.url)
+    else:
+        client.operations["Bill"] = {"status": "skipped"}
+
+    data = mappers.build_data(
+        selection,
+        agreement or {},
+        billing or {},
+        invoices or [],
+        credits or {},
+        solar_wallet=solar,
+        intelligent_go=go,
+    )
+    start, end = dashboard_window(now)
+    measurements = await client.check(
+        "dashboard",
+        client.async_measurement_dashboard_data(
+            selection.property_id, start, end, days=DASHBOARD_DAYS, **measurement_prices(data.tariff)
+        ),
+    )
+    mapping = {
+        "tariff_name_present": bool(data.tariff["name"]),
+        "tariff_code_present": bool(data.tariff["code"]),
+        "valid_to_present": bool(data.tariff["valid_to"]),
+        "variable_terms_count": len(data.tariff["variable_prices"]),
+        "variable_terms_with_taxes_count": len(data.tariff["variable_prices_with_taxes"]),
+        "fixed_terms_count": len(data.tariff["fixed_prices"]),
+        "fixed_terms_with_taxes_count": len(data.tariff["fixed_prices_with_taxes"]),
+        "surplus_rate_present": data.tariff["surplus_rate"] is not None,
+        "sun_club_enabled": bool(data.tariff["sun_club_enabled"]),
+        "credit_balance_present": data.balances["credit_balance"] is not None,
+        "last_invoice_amount_present": data.billing["last_invoice_amount"] is not None,
+        "last_invoice_issued_present": bool(data.billing["last_invoice_issued"]),
+        "invoice_edges_count": len(data.invoices),
+        "invoice_documents_count": len(downloadable),
+        "credit_reason_types_count": len(data.credits.get("reason_code_counts", {})),
+        "credits_truncated": bool(data.credits.get("truncated")),
+        "solar_wallet_available": bool(data.solar_wallet.get("available")),
+        "has_solar_wallet": bool(data.solar_wallet.get("has_solar_wallet")),
+        "intelligent_go_available": bool(data.intelligent_go.get("available")),
+        "eligible_device_types_count": len(data.intelligent_go.get("eligible_device_types", [])),
+        "registered_devices_count": data.intelligent_go.get("registered_devices_count", 0),
+        "dispatches_available": bool(data.intelligent_go.get("dispatches_available")),
+        "planned_dispatches_count": len(data.intelligent_go.get("planned_dispatches", [])),
+        "window_days": DASHBOARD_DAYS,
+        "window_hours": int((end.timestamp() - start.timestamp()) // 3600),
+    }
+    if measurements:
+        for key in (
+            "points_count",
+            "complete_days_count",
+            "hourly_points_count",
+            "hourly_days_count",
+            "incomplete_hourly_days",
+            "api_cost_days_count",
+            "estimated_cost_days_count",
+            "truncated",
+            "hourly_truncated",
+        ):
+            mapping[key] = measurements[key]
+    return mapping
+
+
+async def collect_report(
+    client: ProbeClient, *, exploratory: bool, now: datetime | None = None
+) -> dict[str, Any]:
+    """Return only explicit safe metadata. Never include queries, variables or payloads."""
+
+    now = now or datetime.now(UTC)
+    report = {
+        "generated_at": now.astimezone(UTC).isoformat(timespec="seconds"),
+        "endpoint": api.GRAPHQL_ENDPOINT,
+        "operations": client.operations,
+    }
+    try:
+        await client.check("obtainKrakenToken", client.async_login())
+        if client.operations["obtainKrakenToken"]["status"] != "ok":
+            return report
+        selection = await client.check("ViewerSupplies", smoke.discover(client))
+        if selection is None:
+            return report
         report["selection"] = {
             "account_hash": selection.account_hash,
             "property_hash": selection.property_hash,
             "ledger_present": bool(selection.ledger_number),
             "agreement_present": bool(selection.agreement_id),
         }
+        report["mapping"] = await _map_supply(client, selection, now)
+        if exploratory:
+            await _explore(client, selection.account_number)
+    except (api.OctopusSpainAuthError, api.OctopusSpainRateLimitError):
+        # The operation has been recorded. Do not retry credentials or issue more calls.
+        pass
+    except Exception as error:
+        client.operations["mapping"] = {"status": "failed", "error": smoke.error_kind(error)}
+    return report
 
-        if selection.agreement_id:
-            await probe_operation(
-                report,
-                session,
-                token,
-                "Agreement",
-                "Agreement",
-                AGREEMENT_QUERY,
-                {"id": selection.agreement_id},
-                summarize_agreement,
-            )
-        if selection.account_number:
-            await probe_operation(
-                report,
-                session,
-                token,
-                "BillingInfo",
-                "BillingInfo",
-                BILLING_INFO_QUERY,
-                {"accountNumber": selection.account_number},
-                summarize_billing,
-            )
-            await probe_operation(
-                report,
-                session,
-                token,
-                "getDevices",
-                "getDevices",
-                DEVICES_QUERY,
-                {"accountNumber": selection.account_number},
-                summarize_devices,
-            )
-            await probe_operation(
-                report,
-                session,
-                token,
-                "AccountReferralsSafe",
-                "AccountReferrals",
-                REFERRALS_SAFE_QUERY,
-                {"accountNumber": selection.account_number, "first": 5, "after": None},
-                summarize_referrals,
-            )
-        bills_payload = None
-        if selection.account_number and selection.ledger_number:
-            bills_payload = await probe_operation(
-                report,
-                session,
-                token,
-                "Bills",
-                "Bills",
-                BILLS_QUERY,
-                {"accountNumber": selection.account_number, "ledgerNumber": selection.ledger_number, "first": 12, "after": None},
-                summarize_bills,
-            )
-            await probe_operation(
-                report,
-                session,
-                token,
-                "AccountCreditsQuery",
-                "AccountCreditsQuery",
-                CREDITS_QUERY,
-                {"accountNumber": selection.account_number, "ledgerNumber": selection.ledger_number, "fromDate": f"{datetime.now().year - 5}-01-01", "after": None},
-                summarize_credits,
-            )
-        if bills_payload and selection.account_number and selection.ledger_number:
-            invoice_id = first_invoice_id(bills_payload)
-            if invoice_id is not None:
-                await probe_operation(
-                    report,
-                    session,
-                    token,
-                    "Bill",
-                    "Bill",
-                    BILL_QUERY,
-                    {
-                        "accountNumber": selection.account_number,
-                        "ledgerNumber": selection.ledger_number,
-                        "statementId": invoice_id,
-                        "after": None,
-                    },
-                    summarize_bill,
-                )
 
-        if selection.property_id:
-            now = datetime.now(timezone.utc)
-            end_at = now - timedelta(days=2)
-            start_at = end_at - timedelta(days=31)
-            common_filter = {
-                "electricityFilters": {
-                    "readingDirection": "CONSUMPTION",
-                    "readingFrequencyType": "DAY_INTERVAL",
-                }
-            }
-            await probe_operation(
-                report,
-                session,
-                token,
-                "getAccountMeasurementsDailyConsumption",
-                "getAccountMeasurements",
-                MEASUREMENTS_QUERY,
-                {
-                    "propertyId": selection.property_id,
-                    "first": 31,
-                    "startAt": iso_z(start_at),
-                    "endAt": iso_z(end_at),
-                    "timezone": "Europe/Madrid",
-                    "utilityFilters": [common_filter],
-                },
-                summarize_measurements,
-            )
-            hourly_filter = {
-                "electricityFilters": {
-                    "readingDirection": "CONSUMPTION",
-                    "readingFrequencyType": "HOUR_INTERVAL",
-                }
-            }
-            await probe_operation(
-                report,
-                session,
-                token,
-                "getAccountMeasurementsHourlyConsumption",
-                "getAccountMeasurements",
-                MEASUREMENTS_QUERY,
-                {
-                    "propertyId": selection.property_id,
-                    "first": 48,
-                    "startAt": iso_z(end_at - timedelta(days=2)),
-                    "endAt": iso_z(end_at),
-                    "timezone": "Europe/Madrid",
-                    "utilityFilters": [hourly_filter],
-                },
-                summarize_measurements,
-            )
-    REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+def print_status(report: dict[str, Any]) -> int:
+    """Print controlled operation labels and return a nonzero code on failures."""
+
+    failed = False
     for name, result in report["operations"].items():
-        print(name + ":", result["status"])
-    print("report:", REPORT_PATH)
-    return 0
+        print(name, result["status"], result.get("error", ""))
+        failed |= result["status"] == "failed"
+    return int(failed)
+
+
+async def probe(client: ProbeClient) -> int:
+    report = await collect_report(client, exploratory=True)
+    REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    exit_code = print_status(report)
+    print("report:", REPORT_PATH.relative_to(smoke.ROOT))
+    return exit_code
+
+
+async def main() -> int:
+    return await smoke.run(probe, ProbeClient)
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    smoke.cli(__doc__, main)

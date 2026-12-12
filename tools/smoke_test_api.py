@@ -1,462 +1,192 @@
 #!/usr/bin/env python3
-"""Safe smoke test for the Octopus Energy Spain GraphQL API.
-
-Reads credentials from .env and prints only redacted operational status.
-Never prints email, password, token, account number, CUPS, address, invoice
-amounts or signed invoice URLs.
-"""
+"""Check the direct Kraken login and core electricity queries without printing private values."""
 
 from __future__ import annotations
 
+import argparse
 import asyncio
-from dataclasses import dataclass
-from datetime import datetime
-from hashlib import sha256
-import json
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-import re
 import sys
+from types import ModuleType
 from typing import Any
 
 import aiohttp
 
 ROOT = Path(__file__).resolve().parents[1]
-GRAPHQL_ENDPOINT = "https://api.oees-kraken.energy/v1/graphql/"
 
-AUTH_MUTATION = """
-mutation obtainKrakenToken($input: ObtainJSONWebTokenInput!) {
-  obtainKrakenToken(input: $input) {
-    token
-  }
-}
-"""
+# Load the real client and mappers as a private namespace package. Their normal
+# package __init__ registers Home Assistant views and requires HA to be installed.
+_sources = ModuleType("_octopus_spain_tools")
+_sources.__path__ = [str(ROOT / "custom_components" / "octopus_spain")]
+sys.modules.setdefault(_sources.__name__, _sources)
 
-VIEWER_ACCOUNT_QUERY = """
-query ViewerAccount {
-  viewer {
-    accounts {
-      ... on Account {
-        number
-        createdAt
-        accountType
-        ledgers {
-          ledgerType
-          balance
-          number
-        }
-      }
-    }
-  }
-}
-"""
-
-VIEWER_PROPERTY_QUERY = """
-query ViewerProperty {
-  viewer {
-    accounts {
-      ... on Account {
-        number
-        properties {
-          id
-          electricitySupplyPoints {
-            status
-            activeAgreement {
-              id
-              product {
-                code
-                atr
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-"""
-
-AGREEMENT_QUERY = """
-query Agreement($id: ID!) {
-  agreement(id: $id) {
-    id
-    validFrom
-    validTo
-    product {
-      displayName
-      code
-      prices(decimalPlaces: 6, powerDecimalPlaces: 6) {
-        fixedTerm
-        variableTerm
-        fixedTermWithTaxes
-        variableTermWithTaxes
-        fixedTermUnits
-        variableTermUnits
-        dailyFee
-        dailyFeeWithTaxes
-        surplusRate
-      }
-      params
-    }
-  }
-}
-"""
-
-BILLING_INFO_QUERY = """
-query BillingInfo($accountNumber: String!) {
-  accountBillingInfo(accountNumber: $accountNumber) {
-    ledgers {
-      ledgerType
-      balance
-      statementsWithDetails(first: 1) {
-        edges {
-          node {
-            amount
-            consumptionStartDate
-            consumptionEndDate
-            issuedDate
-          }
-        }
-      }
-    }
-  }
-}
-"""
-
-BILLS_QUERY = """
-query Bills($accountNumber: String!, $ledgerNumber: String!, $first: Int!, $after: String) {
-  account(accountNumber: $accountNumber) {
-    ledgers(ledgerNumber: $ledgerNumber) {
-      number
-      ledgerType
-      supportsInvoices
-      invoices(first: $first, after: $after, orderBy: FINALIZED_AT_DESC) {
-        edges {
-          node {
-            id
-            number
-            pdfUrl
-            consumptionStartDate: earliestChargeAt
-            consumptionEndDate: latestChargeAt
-            invoicedAmount
-            issuedDate: firstIssued
-            isHeld
-            annulledBy {
-              id
-            }
-          }
-        }
-        pageInfo {
-          hasNextPage
-          endCursor
-        }
-      }
-    }
-  }
-}
-"""
-
-CREDITS_QUERY = """
-query AccountCreditsQuery($accountNumber: String!, $ledgerNumber: String, $fromDate: Date!, $after: String) {
-  account(accountNumber: $accountNumber) {
-    ledgers(ledgerNumber: $ledgerNumber) {
-      transactions(fromDate: $fromDate, first: 100, after: $after) {
-        pageInfo {
-          hasNextPage
-          endCursor
-        }
-        edges {
-          node {
-            __typename
-            ... on Credit {
-              id
-              amounts {
-                gross
-              }
-              createdAt
-              reasonCode
-            }
-          }
-        }
-      }
-    }
-  }
-}
-"""
+from _octopus_spain_tools import api, graphql_queries as queries, mappers  # noqa: E402
+from _octopus_spain_tools.model import AccountSelection  # noqa: E402
 
 
 class SmokeError(Exception):
-    """Safe smoke-test error."""
+    """A fixed diagnostic code, never arbitrary text from a remote server."""
 
 
-def sanitize_message(message: str, variables: dict[str, Any] | None = None) -> str:
-    """Return a diagnostic message with sensitive values redacted."""
+def error_kind(error: Exception) -> str:
+    """Only allow local, fixed labels into stdout or an exported report."""
 
-    safe = message
-    for value in _iter_string_values(variables or {}):
-        if value:
-            safe = safe.replace(value, "<redacted>")
-    safe = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "<redacted-email>", safe)
-    safe = re.sub(r"ES\d{16}[A-Z]{2}", "<redacted-cups>", safe)
-    safe = re.sub(r"\bA-[A-Z0-9]+\b", "<redacted-account>", safe)
-    safe = re.sub(r"\bL-[A-Z0-9]+\b", "<redacted-ledger>", safe)
-    safe = re.sub(r"https://\S+X-Amz-\S+", "<redacted-signed-url>", safe)
-    safe = re.sub(r"Bearer\s+\S+", "<redacted-token>", safe)
-    return safe[:240]
-
-
-def _iter_string_values(value: Any):
-    """Yield string leaves from nested variables for message redaction."""
-
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for nested in value.values():
-            yield from _iter_string_values(nested)
-    elif isinstance(value, list):
-        for nested in value:
-            yield from _iter_string_values(nested)
-
-
-@dataclass(slots=True)
-class Selection:
-    """Sensitive selection plus safe hashes."""
-
-    account_number: str
-    property_id: str | None
-    ledger_number: str | None
-    agreement_id: str | None
-    account_hash: str
-    property_hash: str
+    if (
+        isinstance(error, SmokeError)
+        and error.args
+        and error.args[0]
+        in (
+            "missing_credentials",
+            "no_usable_supply",
+            "multiple_supplies",
+            "ambiguous_ledger",
+            "ambiguous_agreement",
+            "web_login_failed",
+            "web_session_missing",
+        )
+    ):
+        return error.args[0]
+    for exception_type, label in (
+        (api.OctopusSpainAuthError, "authentication"),
+        (api.OctopusSpainPermissionError, "permission"),
+        (api.OctopusSpainRateLimitError, "rate_limit"),
+        (api.OctopusSpainTemporaryError, "temporary"),
+        (api.OctopusSpainGraphQLError, "graphql"),
+        (api.OctopusSpainError, "api"),
+        (aiohttp.ClientError, "transport"),
+        (TimeoutError, "timeout"),
+        (OSError, "io"),
+    ):
+        if isinstance(error, exception_type):
+            return label
+    return "invalid_response"
 
 
 def load_env(path: Path) -> dict[str, str]:
-    """Load a minimal KEY=VALUE .env file without external dependencies."""
+    """Read the repository's optional KEY=VALUE file without executing it."""
 
-    values: dict[str, str] = {}
-    if not path.exists():
-        return values
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    if not path.is_file():
+        return {}
+    values = {}
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        key, separator, value = raw.strip().partition("=")
+        if not separator or key.strip() not in ("OCTOPUS_EMAIL", "OCTOPUS_PASSWORD"):
             continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
+        value = value.strip()
+        if len(value) >= 2 and value[0] in "\"'" and value[0] == value[-1]:
+            value = value[1:-1]
+        values[key.strip()] = value
     return values
 
 
 def require_credentials(values: dict[str, str]) -> tuple[str, str]:
-    """Return credentials or exit with a safe message."""
+    """Abort before creating any HTTP session if credentials are missing."""
 
     email = values.get("OCTOPUS_EMAIL", "")
     password = values.get("OCTOPUS_PASSWORD", "")
     if not email or not password:
-        raise SystemExit("Rellena OCTOPUS_EMAIL y OCTOPUS_PASSWORD en .env antes de ejecutar el smoke test.")
+        raise SmokeError("missing_credentials")
     return email, password
 
 
-def stable_hash(value: str | None) -> str:
-    """Return a short stable hash for sensitive identifiers."""
+def select_default(
+    account_data: dict[str, Any], property_data: dict[str, Any] | None = None
+) -> AccountSelection:
+    """Refuse to guess a supply, ledger or active agreement in noninteractive tools."""
 
-    if not value:
-        return "unknown"
-    return sha256(value.encode("utf-8")).hexdigest()[:12]
-
-
-def amount_present(value: Any) -> bool:
-    """Return whether a monetary/number-like value exists without printing it."""
-
-    if value is None:
-        return False
-    if isinstance(value, int | float):
-        return True
-    if isinstance(value, dict):
-        return any(amount_present(value.get(key)) for key in ("amount", "gross", "value"))
-    try:
-        float(value)
-    except (TypeError, ValueError):
-        return False
-    return True
-
-
-def print_status(label: str, status: str, details: Any = "") -> None:
-    """Print a short safe status line."""
-
-    suffix = f" {details}" if details != "" else ""
-    print(f"{label}: {status}{suffix}")
-
-
-async def graphql(
-    session: aiohttp.ClientSession,
-    operation_name: str,
-    query: str,
-    variables: dict[str, Any],
-    token: str | None = None,
-) -> dict[str, Any]:
-    """Run one GraphQL request and return JSON without logging payloads."""
-
-    headers = {"content-type": "application/json"}
-    if token:
-        headers["authorization"] = token
-    payload = {"operationName": operation_name, "query": query, "variables": variables}
-    try:
-        async with session.post(GRAPHQL_ENDPOINT, headers=headers, json=payload, timeout=30) as response:
-            if response.status in (401, 403):
-                raise SmokeError("authentication_failed")
-            if response.status >= 400:
-                raise SmokeError(f"http_{response.status}")
-            data = await response.json(content_type=None)
-    except (aiohttp.ClientError, asyncio.TimeoutError, json.JSONDecodeError) as err:
-        raise SmokeError(err.__class__.__name__) from err
-    errors = data.get("errors") or []
-    if errors:
-        first_error = errors[0] if isinstance(errors[0], dict) else {}
-        first = first_error.get("message", "graphql_error")
-        code = (first_error.get("extensions") or {}).get("code", "no_code")
-        category = "authentication_failed" if any(word in first.lower() for word in ("auth", "token", "permission")) else "graphql_error"
-        safe_message = sanitize_message(first, variables)
-        raise SmokeError(f"{operation_name}:{category}:{code}:{safe_message}")
-    return data
+    properties = property_data if property_data is not None else account_data
+    candidates = mappers.account_selections(account_data, properties)
+    if not candidates:
+        raise SmokeError("no_usable_supply")
+    if len(candidates) != 1:
+        raise SmokeError("multiple_supplies")
+    (selection,) = candidates
+    ledgers = [
+        ledger
+        for account in account_data["data"]["viewer"]["accounts"]
+        if account and account.get("number") == selection.account_number
+        for ledger in account.get("ledgers") or []
+        if ledger and ledger.get("ledgerType") == "SPAIN_ELECTRICITY_LEDGER"
+    ]
+    if len(ledgers) != 1:
+        raise SmokeError("ambiguous_ledger")
+    agreements = [
+        supply
+        for account in properties["data"]["viewer"]["accounts"]
+        if account and account.get("number") == selection.account_number
+        for prop in account.get("properties") or []
+        if prop and prop.get("id") == selection.property_id
+        for supply in prop.get("electricitySupplyPoints") or []
+        if supply and supply.get("activeAgreement")
+    ]
+    if len(agreements) != 1:
+        raise SmokeError("ambiguous_agreement")
+    return selection
 
 
-async def login(session: aiohttp.ClientSession, email: str, password: str) -> str:
-    """Authenticate and return token without printing it."""
+async def discover(client: api.OctopusSpainClient) -> AccountSelection:
+    """Check all supply candidates before making any account-specific requests."""
 
-    data = await graphql(
-        session,
-        "obtainKrakenToken",
-        AUTH_MUTATION,
-        {"input": {"email": email, "password": password}},
-    )
-    token = ((data.get("data") or {}).get("obtainKrakenToken") or {}).get("token")
-    if not token:
-        raise SmokeError("missing_token")
-    return token
+    return select_default(await client.async_graphql("ViewerSupplies", queries.VIEWER_SUPPLIES_QUERY, {}))
 
 
-def select_default(account_data: dict[str, Any], property_data: dict[str, Any]) -> Selection:
-    """Select first usable account/property without printing sensitive IDs."""
+async def smoke_test(client: api.OctopusSpainClient) -> int:
+    """Use exactly the same operations for the direct and web smoke checks."""
 
-    accounts = (((account_data.get("data") or {}).get("viewer") or {}).get("accounts")) or []
-    property_accounts = (((property_data.get("data") or {}).get("viewer") or {}).get("accounts")) or []
-    properties_by_account = {account.get("number"): account.get("properties") or [] for account in property_accounts}
-    if not accounts:
-        raise SmokeError("no_accounts")
-    account = accounts[0]
-    account_number = account.get("number")
-    ledgers = account.get("ledgers") or []
-    electricity_ledger = next(
-        (ledger for ledger in ledgers if ledger.get("ledgerType") == "SPAIN_ELECTRICITY_LEDGER"),
-        ledgers[0] if ledgers else {},
-    )
-    property_id = None
-    agreement_id = None
-    for prop in properties_by_account.get(account_number, []):
-        property_id = prop.get("id") or property_id
-        active_supply = next(
-            (sp for sp in prop.get("electricitySupplyPoints") or [] if sp.get("activeAgreement")),
-            None,
-        )
-        if active_supply:
-            agreement_id = (active_supply.get("activeAgreement") or {}).get("id")
-            break
-    return Selection(
-        account_number=account_number,
-        property_id=property_id,
-        ledger_number=electricity_ledger.get("number"),
-        agreement_id=agreement_id,
-        account_hash=stable_hash(account_number),
-        property_hash=stable_hash(property_id),
-    )
-
-
-def first_statement(billing: dict[str, Any]) -> dict[str, Any]:
-    """Return first statement node if present."""
-
-    ledgers = ((billing.get("data") or {}).get("accountBillingInfo") or {}).get("ledgers") or []
-    ledger = next(
-        (item for item in ledgers if item.get("ledgerType") == "SPAIN_ELECTRICITY_LEDGER"),
-        ledgers[0] if ledgers else {},
-    )
-    edges = ((ledger.get("statementsWithDetails") or {}).get("edges")) or []
-    return (edges[0].get("node") or {}) if edges else {}
-
-
-def count_invoices(bills: dict[str, Any]) -> tuple[int, int]:
-    """Return invoice count and document-available count without exposing URLs."""
-
-    ledgers = (((bills.get("data") or {}).get("account") or {}).get("ledgers")) or []
-    if not ledgers:
-        return 0, 0
-    edges = ((ledgers[0].get("invoices") or {}).get("edges")) or []
-    document_count = sum(1 for edge in edges if (edge.get("node") or {}).get("pdfUrl"))
-    return len(edges), document_count
-
-
-def count_credits(credits: dict[str, Any]) -> int:
-    """Return number of credit transactions without exposing values."""
-
-    ledgers = (((credits.get("data") or {}).get("account") or {}).get("ledgers")) or []
-    if not ledgers:
-        return 0
-    edges = ((ledgers[0].get("transactions") or {}).get("edges")) or []
-    return sum(1 for edge in edges if (edge.get("node") or {}).get("__typename") == "Credit")
-
-
-async def main() -> int:
-    """Run a safe end-to-end API smoke test."""
-
-    email, password = require_credentials(load_env(ROOT / ".env"))
-    async with aiohttp.ClientSession() as session:
-        try:
-            token = await login(session, email, password)
-            print_status("login", "ok")
-
-            account_data = await graphql(session, "ViewerAccount", VIEWER_ACCOUNT_QUERY, {}, token)
-            property_data = await graphql(session, "ViewerProperty", VIEWER_PROPERTY_QUERY, {}, token)
-            selection = select_default(account_data, property_data)
-            print_status("account_hash", "ok", selection.account_hash)
-            print_status("property_hash", "ok", selection.property_hash)
-            print_status("ledger", "present" if selection.ledger_number else "missing")
-            print_status("agreement", "present" if selection.agreement_id else "missing")
-
-            agreement = await graphql(session, "Agreement", AGREEMENT_QUERY, {"id": selection.agreement_id}, token) if selection.agreement_id else {}
-            product = ((agreement.get("data") or {}).get("agreement") or {}).get("product") or {}
-            prices = product.get("prices") or {}
-            variable_terms = prices.get("variableTerm") or []
-            print_status("tariff_name", "present" if product.get("displayName") else "missing")
-            print_status("tariff_code", "present" if product.get("code") else "missing")
-            print_status("base_energy_price", "present" if variable_terms else "missing")
-
-            billing = await graphql(session, "BillingInfo", BILLING_INFO_QUERY, {"accountNumber": selection.account_number}, token)
-            statement = first_statement(billing)
-            print_status("last_invoice_amount", "present" if amount_present(statement.get("amount")) else "missing")
-            print_status("last_invoice_issued", "present" if statement.get("issuedDate") else "missing")
-
-            if selection.ledger_number:
-                bills = await graphql(
-                    session,
-                    "Bills",
-                    BILLS_QUERY,
-                    {"accountNumber": selection.account_number, "ledgerNumber": selection.ledger_number, "first": 3, "after": None},
-                    token,
-                )
-                invoice_count, document_count = count_invoices(bills)
-                print_status("recent_invoices", "count", invoice_count)
-                print_status("invoice_documents", "count", document_count)
-
-                credits = await graphql(
-                    session,
-                    "AccountCreditsQuery",
-                    CREDITS_QUERY,
-                    {"accountNumber": selection.account_number, "ledgerNumber": selection.ledger_number, "fromDate": f"{datetime.now().year - 5}-01-01", "after": None},
-                    token,
-                )
-                print_status("credit_transactions", "count", count_credits(credits))
-        except SmokeError as err:
-            print_status("api", "failed", err)
-            return 1
+    await client.async_login()
+    print("login: ok")
+    selection = await discover(client)
+    print("account_hash:", selection.account_hash)
+    print("property_hash:", selection.property_hash)
+    account, ledger = selection.account_number, selection.ledger_number
+    agreement = await client.async_agreement(selection.agreement_id)
+    billing = await client.async_billing_info(account, ledger)
+    invoices = await client.async_bills(account, ledger, limit=3)
+    credits = await client.async_credits(account, ledger)
+    data = mappers.build_data(selection, agreement, billing, invoices, credits)
+    print("tariff_name_present:", bool(data.tariff["name"]))
+    print("tariff_code_present:", bool(data.tariff["code"]))
+    print("base_energy_price_present:", data.tariff["base_energy_price"] is not None)
+    print("last_invoice_amount_present:", data.billing["last_invoice_amount"] is not None)
+    print("last_invoice_issued_present:", bool(data.billing["last_invoice_issued"]))
+    print("recent_invoices:", len(invoices))
+    print("invoice_documents:", sum(row["document_available"] for row in invoices))
+    print("credit_transactions:", credits["count"])
+    print("credits_truncated:", credits["truncated"])
     return 0
 
 
-if __name__ == "__main__":
+async def run(
+    check: Callable[[api.OctopusSpainClient], Awaitable[int]],
+    client_type: type[api.OctopusSpainClient] = api.OctopusSpainClient,
+) -> int:
+    """Keep local paths, upstream messages, HTTP bodies and secrets out of errors."""
+
+    try:
+        credentials = require_credentials(load_env(ROOT / ".env"))
+        async with aiohttp.ClientSession() as session:
+            return await check(client_type(session, *credentials))
+    except Exception as error:
+        # CLI boundary: even unexpected parser exceptions can contain private data.
+        print("failed:", error_kind(error))
+        return 1
+
+
+def cli(description: str, main: Callable[[], Awaitable[int]]) -> None:
+    """Allow offline --help without touching credentials or opening a session."""
+
+    parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
+    if sys.argv[1:] and sys.argv[1:] not in (["-h"], ["--help"]):
+        # argparse's default error message echoes arbitrary command-line arguments.
+        parser.error("Use .env for credentials. This tool only accepts --help.")
+    parser.parse_args()
     raise SystemExit(asyncio.run(main()))
+
+
+async def main() -> int:
+    return await run(smoke_test)
+
+
+if __name__ == "__main__":
+    cli(__doc__, main)
