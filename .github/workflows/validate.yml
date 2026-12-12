@@ -2,22 +2,62 @@ name: Validate
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  python:
+  backend:
+    name: Home Assistant ${{ matrix.core }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.13"
+            core: "2025.1.0"
+          - python: "3.14"
+            core: "2026.12.2"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
-      - name: Check HACS repository shape
-        run: |
-          test -f hacs.json
-          test -f README.md
-          test -f custom_components/octopus_spain/manifest.json
-          count=$(find custom_components -mindepth 1 -maxdepth 1 -type d ! -name __pycache__ | wc -l)
-          test "$count" -eq 1
-      - name: Compile custom components
-        run: python -m compileall custom_components
+          python-version: ${{ matrix.python }}
+      - name: Install Core and test dependencies
+        run: python -m pip install "homeassistant==${{ matrix.core }}" pytest tzdata
+      - run: python -m pytest -q
+
+  cards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: node --check custom_components/octopus_spain/www/octopus-invoice-card.js
+      - run: node --test tests/test_cards.js
+
+  package:
+    name: Marketplace and hassfest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install ruff
+      - run: ruff check
+      - run: python -m compileall -q custom_components tools
+      - uses: home-assistant/actions/hassfest@master
+      - name: Build and verify the installation ZIP
+        run: python tools/package_release.py

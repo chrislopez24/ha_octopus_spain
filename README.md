@@ -1,540 +1,122 @@
 # Octopus Energy Spain para Home Assistant
 
-Integración custom para Home Assistant que conecta con Octopus Energy Spain y expone tarifa, precios, créditos, facturas y consumo eléctrico como entidades listas para Lovelace, automatizaciones y servicios con respuesta.
+[![Validación](https://github.com/chrislopez24/ha_octopus_spain/actions/workflows/validate.yml/badge.svg)](https://github.com/chrislopez24/ha_octopus_spain/actions/workflows/validate.yml)
+[![Versión](https://img.shields.io/github/v/release/chrislopez24/ha_octopus_spain)](https://github.com/chrislopez24/ha_octopus_spain/releases/latest)
 
-> Versión actual: `0.0.11`. Octopus Energy Spain usa una API GraphQL privada de Kraken, sin contrato público ni versionado para terceros. La integración intenta ser prudente con los datos y resistente a cambios razonables, pero algún campo upstream puede cambiar sin aviso.
->
-> Esta integracion no ha sido probada en todas las modalidades (Solar Wallet, Intelligent Go...) por lo que es posiblr que haga falta adaptarla para darles soporte. Se añaden diversas tool para mappear los diferentes campos de la APi de GraphQL con el fin de facilitar este trabajo.
+Consulta el consumo de tu suministro eléctrico en España, el precio de la energía, los créditos y las facturas desde Home Assistant. La integración usa la API de Kraken con las credenciales de Octopus Energy España. Es un proyecto de la comunidad y funciona en modo de lectura.
 
-![Dashboard de ejemplo de Octopus Energy Spain](docs/images/octopus-dashboard-example.svg)
+**Versión 0.1.0** · [Cambios](CHANGELOG.md) · [Tarjetas](#tarjetas-incluidas) · [Acciones](#acciones) · [Datos y cálculo](docs/octopus-spain-graphql-api.md)
 
-## Qué aporta
+## Instalar desde Marketplace
 
-- Tarifa activa, código de producto, fecha de validez y precios de energía/potencia.
-- Precio actual de energía según el periodo activo Punta/Llano/Valle, con la ventana Sun Club aplicada entre las 12:00 y las 18:00 en `Europe/Madrid` únicamente cuando el contrato es elegible.
-- Saldo eléctrico, créditos Sun Club y créditos referral.
-- Facturas recientes con descarga PDF bajo demanda desde Home Assistant.
-- Consumo diario y horario paginado, último día completo disponible, medias de 7/31 días y consumo por periodos `Punta`, `Llano` y `Valle`, con indicadores de total y truncado.
-- Coste estimado cuando Octopus no devuelve coste API, con atributos que indican que no incluye potencia, impuestos ni ajustes finales de factura.
-- Series ya preparadas en atributos para dashboards con gráficas, más facturas recientes y descarga PDF bajo demanda.
+Se requiere Home Assistant 2025.1.0 o posterior. En versiones con [Marketplace](https://www.home-assistant.io/integrations/marketplace/#custom-repositories) la instalación se gestiona desde Home Assistant.
 
-La integración no crea dashboards automáticamente y no modifica el panel de energía de Home Assistant. Su trabajo es exponer datos; tú decides cómo pintarlos.
+1. Abre **Ajustes → Marketplace**. Lee el aviso y conecta GitHub si te lo solicita.
+2. Elige **Añadir desde enlace**, introduce `https://github.com/chrislopez24/ha_octopus_spain` y selecciona **Integración** si te pide el tipo.
+3. En **Octopus Energy Spain**, instala la versión estable y reinicia Home Assistant Core.
+4. Abre **Ajustes → Dispositivos y servicios → Añadir integración**, busca **Octopus Energy Spain** e inicia sesión.
+5. Si tienes varios suministros, elige el correspondiente. Repite el alta para cada uno. Los selectores muestran referencias abreviadas para proteger tus datos.
 
-## Instalación
+Para instalar manualmente, descarga el [ZIP de la versión](https://github.com/chrislopez24/ha_octopus_spain/releases/latest), coloca la carpeta `custom_components/octopus_spain` dentro de tu directorio de configuración y continúa desde el reinicio. El archivo `manifest.json` debe quedar en `/config/custom_components/octopus_spain/manifest.json`.
 
-1. Abre HACS en Home Assistant.
-2. En **Integrations**, abre el menú de tres puntos y entra en **Custom repositories**.
-3. Añade el repositorio:
+### Actualizar desde 0.0.11
 
-   ```text
-   https://github.com/chrislopez24/ha_octopus_spain
-   ```
+- En **Ajustes → Actualizaciones**, instala la nueva versión y reinicia Core. Conserva la entrada existente. Si necesitas cambiar las credenciales, usa **Reconfigurar**.
+- Edita el recurso de panel existente y cambia su versión a `?v=0.1.0`. Recarga el navegador. Un único módulo registra las dos tarjetas.
+- Las entidades existentes conservan sus identificadores. Si dos entradas antiguas compartían identificadores, la que ya tenía las entidades registradas los conserva y la otra recibe identificadores propios.
+- Los consumos anteriores pueden cambiar al corregir la agrupación de periodos. No se reescribe el historial. Los acumulados móviles y los importes históricos dejan de anunciarse como mediciones instantáneas. Las series y listas extensas se mantienen en el estado actual y quedan fuera de las nuevas copias del historial.
 
-4. Selecciona la categoría **Integration**.
-5. Instala **Octopus Energy Spain**.
-6. Reinicia Home Assistant.
-7. Ve a **Settings -> Devices & services -> Add integration** y busca **Octopus Energy Spain**.
+## Tarjetas incluidas
 
-La configuración se hace solo desde la UI. Home Assistant guarda email y contraseña en la entrada de configuración; los tokens temporales de Kraken se mantienen en memoria y se renuevan cuando hace falta.
-
-## Entidades principales
-
-Los nombres exactos pueden variar si Home Assistant aplica sufijos por tener varias cuentas configuradas, pero una instalación normal genera entidades como estas:
-
-| Tipo | Entidades destacadas |
-| --- | --- |
-| Tarifa | `sensor.octopus_energy_spain_tarifa`, `sensor.octopus_energy_spain_codigo_de_tarifa`, `sensor.octopus_energy_spain_tarifa_valida_hasta` |
-| Precios | `sensor.octopus_energy_spain_precio_base_energia`, `sensor.octopus_energy_spain_precio_actual_energia`, `sensor.octopus_energy_spain_precio_potencia_periodo_1`, `sensor.octopus_energy_spain_precio_potencia_periodo_2`, `sensor.octopus_energy_spain_compensacion_excedentes` |
-| Sun Club y créditos | `binary_sensor.octopus_energy_spain_ventana_sun_club`, `sensor.octopus_energy_spain_creditos_sun_club`, `sensor.octopus_energy_spain_creditos_referral`, `sensor.octopus_energy_spain_saldo_credito` |
-| Solar Wallet | `binary_sensor.octopus_energy_spain_solar_wallet`, `sensor.octopus_energy_spain_credito_disponible_solar_wallet`, `sensor.octopus_energy_spain_credito_restante_solar_wallet`, `sensor.octopus_energy_spain_relaciones_solar_wallet` |
-| Intelligent Go | `binary_sensor.octopus_energy_spain_dispositivo_intelligent_go`, `sensor.octopus_energy_spain_tipos_de_dispositivo_intelligent_go_elegibles`, `sensor.octopus_energy_spain_estado_dispositivo_intelligent_go`, `sensor.octopus_energy_spain_cargas_planificadas_intelligent_go` |
-| Consumo | `sensor.octopus_energy_spain_consumo_ultimo_dia_completo_disponible`, `sensor.octopus_energy_spain_consumo_ultimos_7_dias`, `sensor.octopus_energy_spain_consumo_ultimos_31_dias` |
-| Periodos | `sensor.octopus_energy_spain_consumo_ultimo_dia_punta`, `sensor.octopus_energy_spain_consumo_ultimo_dia_llano`, `sensor.octopus_energy_spain_consumo_ultimo_dia_valle`, `sensor.octopus_energy_spain_consumo_mes_actual_punta`, `sensor.octopus_energy_spain_consumo_mes_actual_llano`, `sensor.octopus_energy_spain_consumo_mes_actual_valle` |
-| Costes | `sensor.octopus_energy_spain_coste_estimado_ultimo_dia_completo_disponible`, `sensor.octopus_energy_spain_coste_estimado_ultimos_7_dias`, `sensor.octopus_energy_spain_coste_estimado_mes_actual`, `sensor.octopus_energy_spain_coste_estimado_medio_diario_ultimos_7_dias` |
-| Facturas y series | `sensor.octopus_energy_spain_facturas`, `sensor.octopus_energy_spain_series_de_medicion`, `sensor.octopus_energy_spain_puntos_de_medicion` |
-
-El sensor `sensor.octopus_energy_spain_series_de_medicion` concentra atributos pensados para gráficas:
-
-- `series.daily`, `series.weekly`, `series.monthly`, `series.yearly`
-- `period_series.daily`, `period_series.monthly`
-- `hourly_period_series.daily`, `hourly_period_series.monthly`
-- `estimated_cost_series_by_date`
-
-## Card de facturas
-
-La integración incluye una card Lovelace propia para listar facturas y descargar PDFs desde Home Assistant, sin exponer URLs firmadas de Octopus en el estado.
-
-Añade el recurso como **JavaScript module**:
+En **Ajustes → Paneles → ⋮ → Recursos**, registra este recurso una sola vez como **Módulo JavaScript**. Es posible que debas habilitar el modo avanzado de tu perfil para ver los recursos.
 
 ```text
-/octopus_spain/octopus-invoice-card.js?v=0.0.11
+/octopus_spain/octopus-invoice-card.js?v=0.1.0
 ```
 
-Y usa la card:
+Añade **Consumo Octopus** o **Facturas Octopus** desde el selector de tarjetas. Ambas tienen editor visual. En modo YAML puedes pegar los siguientes ejemplos como tarjetas manuales. Comprueba en **Herramientas para desarrolladores → Estados** los identificadores asignados a tu suministro.
+
+### Consumo y coste
+
+```yaml
+type: custom:octopus-energy-card
+entity: sensor.octopus_energy_spain_series_de_medicion
+title: Consumo Octopus
+days: 7
+```
+
+Alterna entre 7 y 31 días. Pulsa una barra o usa las flechas para ver el detalle de una fecha. El gráfico distingue días sin lectura, días con consumo cero y días sin desglose horario. Muestra el coste de Octopus cuando cubre todas las lecturas mostradas. Si solo hay una estimación completa, la identifica como tal. Si falta información, muestra un guion.
+
+### Facturas y PDF
 
 ```yaml
 type: custom:octopus-invoice-card
 entity: sensor.octopus_energy_spain_facturas
 title: Facturas Octopus
-limit: 12
+limit: 6
 ```
 
-La card descarga desde `/api/octopus_spain/invoice/{invoice_id_hash}`. Ese endpoint está autenticado por Home Assistant, resuelve la URL temporal de Octopus bajo demanda, valida que la respuesta sea un PDF y lo devuelve como adjunto.
+`limit` admite de 1 a 12 facturas. Pulsa la fila para descargar el documento. La tarjeta indica si falta el PDF, si la factura está anulada o retenida y si se está mostrando una copia anterior de los datos. El botón de actualizar solicita una consulta completa.
 
-## Ejemplos Lovelace
+También puedes usar [ejemplos de Mushroom y ApexCharts](docs/lovelace.md). Son opcionales.
 
-Los ejemplos están basados en una vista real de energía con Octopus, pero están separados por tipo de card para que puedas copiar una pieza concreta en tu dashboard.
+## Entidades y automatización
 
-- [Tarjetas Mushroom](#tarjetas-mushroom): resumen de tarifa, consumo, precios y periodos.
-- [Gráficas ApexCharts](#graficas-apexcharts): consumo diario, periodos, créditos y coste estimado.
-- [Card de facturas](#card-de-facturas-en-lovelace): card incluida por esta integración.
+Cada suministro incluye 48 sensores y 4 sensores binarios. Los productos opcionales pueden quedar sin valor cuando no están contratados o la cuenta no tiene acceso.
 
-Los bloques están pensados para pegarse directamente como una card manual en Lovelace. Aun así, tómalos como ejemplos: funcionan con los entity IDs por defecto de la integración, pero tendrás que ajustar nombres si Home Assistant ha generado sufijos, si tienes varias cuentas o si prefieres otra distribución visual.
-
-Necesitarás instalar o registrar los recursos de las cards que uses:
-
-- `custom:mushroom-template-card`, si usas Mushroom.
-- `custom:apexcharts-card`, si quieres las gráficas.
-- `custom:octopus-invoice-card`, incluida por esta integración.
-
-### Tarjetas Mushroom
-
-Estas cards muestran estados compactos. El patrón usa `custom:mushroom-template-card` dentro de `horizontal-stack`, porque permite comparar valores de dos o tres sensores en la misma fila.
-
-**Tarifa activa**
-
-```yaml
-type: custom:mushroom-template-card
-entity: sensor.octopus_energy_spain_tarifa
-primary: "{{ states('sensor.octopus_energy_spain_tarifa') }}"
-secondary: >-
-  {{ states('sensor.octopus_energy_spain_codigo_de_tarifa') }} ·
-  hasta {{ states('sensor.octopus_energy_spain_tarifa_valida_hasta') }}
-icon: mdi:octagram
-icon_color: pink
-layout: horizontal
-grid_options:
-  columns: 12
-  rows: 1
-```
-
-**Último día y coste estimado**
-
-```yaml
-type: horizontal-stack
-cards:
-  - type: custom:mushroom-template-card
-    entity: sensor.octopus_energy_spain_consumo_ultimo_dia_completo_disponible
-    primary: >-
-      {{ states('sensor.octopus_energy_spain_consumo_ultimo_dia_completo_disponible')
-      | float(0) | round(1) }} kWh
-    secondary: Último día completo
-    icon: mdi:calendar-today
-    icon_color: green
-    layout: vertical
-
-  - type: custom:mushroom-template-card
-    entity: sensor.octopus_energy_spain_coste_estimado_ultimo_dia_completo_disponible
-    primary: >-
-      {{ states('sensor.octopus_energy_spain_coste_estimado_ultimo_dia_completo_disponible')
-      | float(0) | round(2) }} €
-    secondary: Coste estimado
-    icon: mdi:cash
-    icon_color: amber
-    layout: vertical
-```
-
-**Precio actual, Sun Club y potencia**
-
-```yaml
-type: grid
-cards:
-  - type: horizontal-stack
-    cards:
-      - type: custom:mushroom-template-card
-        entity: sensor.octopus_energy_spain_precio_actual_energia
-        primary: "{{ states('sensor.octopus_energy_spain_precio_actual_energia') }} €/kWh"
-        secondary: Energía
-        icon: mdi:lightning-bolt
-        icon_color: yellow
-        layout: vertical
-
-      - type: custom:mushroom-template-card
-        entity: sensor.octopus_energy_spain_creditos_sun_club
-        primary: "{{ states('sensor.octopus_energy_spain_creditos_sun_club') | float(0) | round(2) }} €"
-        secondary: Sun Club
-        icon: mdi:white-balance-sunny
-        icon_color: yellow
-        layout: vertical
-
-  - type: horizontal-stack
-    cards:
-      - type: custom:mushroom-template-card
-        entity: sensor.octopus_energy_spain_precio_potencia_periodo_1
-        primary: "{{ states('sensor.octopus_energy_spain_precio_potencia_periodo_1') }} €/kW/d"
-        secondary: Potencia P1
-        icon: mdi:transmission-tower
-        icon_color: red
-        layout: vertical
-
-      - type: custom:mushroom-template-card
-        entity: sensor.octopus_energy_spain_precio_potencia_periodo_2
-        primary: "{{ states('sensor.octopus_energy_spain_precio_potencia_periodo_2') }} €/kW/d"
-        secondary: Potencia P2
-        icon: mdi:transmission-tower
-        icon_color: blue
-        layout: vertical
-```
-
-**Ventana Sun Club**
-
-```yaml
-type: custom:mushroom-template-card
-entity: binary_sensor.octopus_energy_spain_ventana_sun_club
-primary: >-
-  {% if is_state('binary_sensor.octopus_energy_spain_ventana_sun_club', 'on') %}
-    Ventana Sun Club activa
-  {% else %}
-    Sin ventana Sun Club
-  {% endif %}
-secondary: >-
-  {{ states('sensor.octopus_energy_spain_facturas') }} facturas ·
-  último periodo {{ state_attr('sensor.octopus_energy_spain_facturas', 'latest_period_start') }}
-  a {{ state_attr('sensor.octopus_energy_spain_facturas', 'latest_period_end') }}
-icon: mdi:white-balance-sunny
-icon_color: >-
-  {% if is_state('binary_sensor.octopus_energy_spain_ventana_sun_club', 'on') %}
-    yellow
-  {% else %}
-    grey
-  {% endif %}
-layout: horizontal
-grid_options:
-  columns: 12
-  rows: 1
-```
-
-**Consumo por periodos**
-
-```yaml
-type: horizontal-stack
-cards:
-  - type: custom:mushroom-template-card
-    entity: sensor.octopus_energy_spain_consumo_mes_actual_punta
-    primary: "{{ states('sensor.octopus_energy_spain_consumo_mes_actual_punta') | float(0) | round(1) }} kWh"
-    secondary: Punta mes
-    icon: mdi:weather-sunny-alert
-    icon_color: red
-    layout: vertical
-
-  - type: custom:mushroom-template-card
-    entity: sensor.octopus_energy_spain_consumo_mes_actual_llano
-    primary: "{{ states('sensor.octopus_energy_spain_consumo_mes_actual_llano') | float(0) | round(1) }} kWh"
-    secondary: Llano mes
-    icon: mdi:weather-partly-cloudy
-    icon_color: blue
-    layout: vertical
-
-  - type: custom:mushroom-template-card
-    entity: sensor.octopus_energy_spain_consumo_mes_actual_valle
-    primary: "{{ states('sensor.octopus_energy_spain_consumo_mes_actual_valle') | float(0) | round(1) }} kWh"
-    secondary: Valle mes
-    icon: mdi:weather-night
-    icon_color: purple
-    layout: vertical
-```
-
-<a id="graficas-apexcharts"></a>
-
-### Gráficas ApexCharts
-
-Las gráficas leen las series preparadas por `sensor.octopus_energy_spain_series_de_medicion`. La ventaja de este patrón es que Lovelace no necesita calcular el histórico: solo pinta atributos ya agregados por la integración.
-
-**Consumo diario**
-
-```yaml
-type: custom:apexcharts-card
-graph_span: 10d
-span:
-  end: day
-header:
-  show: true
-  title: Consumo diario Octopus
-  show_states: true
-apex_config:
-  chart:
-    height: 210
-    toolbar:
-      show: false
-  plotOptions:
-    bar:
-      borderRadius: 4
-      columnWidth: 58%
-  dataLabels:
-    enabled: false
-  legend:
-    show: true
-    position: bottom
-yaxis:
-  - min: 0
-    decimals: 1
-series:
-  - entity: sensor.octopus_energy_spain_series_de_medicion
-    name: kWh día
-    type: column
-    color: "#2ecc71"
-    unit: kWh
-    float_precision: 1
-    show:
-      in_header: false
-    data_generator: |
-      const rows = ((entity.attributes.series || {}).daily || []).slice(-7);
-      return rows.map((row) => [
-        new Date(`${row.date}T12:00:00`).getTime(),
-        Number(row.kwh) || 0
-      ]);
-  - entity: sensor.octopus_energy_spain_consumo_medio_diario_ultimos_7_dias
-    name: Media 7d
-    type: line
-    color: "#3498db"
-    unit: kWh/d
-    stroke_width: 2
-    float_precision: 1
-    data_generator: |
-      const value = Number(entity.state) || 0;
-      return [[start.getTime(), value], [end.getTime(), value]];
-```
-
-**Consumo diario por periodos**
-
-```yaml
-type: custom:apexcharts-card
-graph_span: 17d
-stacked: true
-span:
-  end: day
-header:
-  show: true
-  title: Consumo diario por periodos
-  show_states: false
-apex_config:
-  chart:
-    height: 220
-    toolbar:
-      show: false
-  plotOptions:
-    bar:
-      borderRadius: 4
-      columnWidth: 62%
-  dataLabels:
-    enabled: false
-  legend:
-    show: true
-    position: bottom
-yaxis:
-  - min: 0
-    decimals: 1
-series:
-  - entity: sensor.octopus_energy_spain_series_de_medicion
-    name: Punta
-    type: column
-    color: "#e74c3c"
-    unit: kWh
-    float_precision: 1
-    data_generator: |
-      const rows = ((entity.attributes.hourly_period_series || {}).daily || []).slice(-14);
-      return rows.map((row) => [
-        new Date(`${row.date}T12:00:00`).getTime(),
-        Number(row.punta_kwh) || 0
-      ]);
-  - entity: sensor.octopus_energy_spain_series_de_medicion
-    name: Llano
-    type: column
-    color: "#3498db"
-    unit: kWh
-    float_precision: 1
-    data_generator: |
-      const rows = ((entity.attributes.hourly_period_series || {}).daily || []).slice(-14);
-      return rows.map((row) => [
-        new Date(`${row.date}T12:00:00`).getTime(),
-        Number(row.llano_kwh) || 0
-      ]);
-  - entity: sensor.octopus_energy_spain_series_de_medicion
-    name: Valle
-    type: column
-    color: "#2ecc71"
-    unit: kWh
-    float_precision: 1
-    data_generator: |
-      const rows = ((entity.attributes.hourly_period_series || {}).daily || []).slice(-14);
-      return rows.map((row) => [
-        new Date(`${row.date}T12:00:00`).getTime(),
-        Number(row.valle_kwh) || 0
-      ]);
-```
-
-**Créditos Sun Club**
-
-```yaml
-type: custom:apexcharts-card
-graph_span: 365d
-span:
-  end: day
-header:
-  show: true
-  title: Créditos Sun Club recibidos
-  show_states: true
-apex_config:
-  chart:
-    height: 210
-    toolbar:
-      show: false
-  plotOptions:
-    bar:
-      borderRadius: 4
-      columnWidth: 44%
-  dataLabels:
-    enabled: false
-  legend:
-    show: false
-yaxis:
-  - min: 0
-    decimals: 2
-series:
-  - entity: sensor.octopus_energy_spain_creditos_sun_club
-    name: Sun Club
-    type: column
-    color: "#f1c40f"
-    unit: €
-    float_precision: 2
-    data_generator: |
-      const rows = (entity.attributes.recent_credits || [])
-        .filter((row) => row.reason_code === "SUN_CLUB")
-        .slice()
-        .reverse();
-      return rows.map((row) => [
-        new Date(`${row.created_at}T12:00:00`).getTime(),
-        Number(row.amount) || 0
-      ]);
-```
-
-**Coste estimado diario**
-
-```yaml
-type: custom:apexcharts-card
-graph_span: 10d
-span:
-  end: day
-header:
-  show: true
-  title: Coste estimado diario
-  show_states: true
-yaxis:
-  - min: 0
-    decimals: 2
-series:
-  - entity: sensor.octopus_energy_spain_series_de_medicion
-    name: € día
-    type: column
-    color: "#f1c40f"
-    unit: €
-    float_precision: 2
-    show:
-      in_header: false
-    data_generator: |
-      const costs = entity.attributes.estimated_cost_series_by_date || {};
-      const rows = Object.keys(costs).sort().slice(-7);
-      return rows.map((date) => [
-        new Date(`${date}T12:00:00`).getTime(),
-        Number(costs[date]) || 0
-      ]);
-  - entity: sensor.octopus_energy_spain_coste_estimado_medio_diario_ultimos_7_dias
-    name: Media 7d
-    type: line
-    color: "#e67e22"
-    unit: €/d
-    stroke_width: 2
-    float_precision: 2
-    data_generator: |
-      const value = Number(entity.state) || 0;
-      return [[start.getTime(), value], [end.getTime(), value]];
-```
-
-### Card de facturas en Lovelace
-
-Esta es la única card propia de la integración. El ejemplo usa `limit: 3`, pero puedes subirlo hasta 12 para mostrar más facturas recientes.
-
-```yaml
-type: custom:octopus-invoice-card
-entity: sensor.octopus_energy_spain_facturas
-title: Facturas Octopus
-limit: 3
-```
-
-Si no usas Mushroom o ApexCharts, puedes mostrar los mismos sensores con cards nativas `tile`, `sensor`, `statistics-graph` o `entities`. La card de facturas sí requiere registrar el recurso JavaScript incluido por esta integración.
-
-## Servicios
-
-Servicios con respuesta disponibles:
-
-| Servicio | Uso |
+| Grupo | Qué consultar |
 | --- | --- |
-| `octopus_spain.get_invoices` | Devuelve facturas recientes redacted, sin URLs firmadas. |
-| `octopus_spain.get_invoice_document` | Devuelve bajo demanda una URL temporal para una factura usando `invoice_id_hash`. |
-| `octopus_spain.get_latest_invoice_document` | Devuelve bajo demanda el PDF de la factura más reciente. |
-| `octopus_spain.get_invoice_document_by_index` | Devuelve una factura por posición dentro de `recent_invoices`. |
-| `octopus_spain.get_measurements` | Devuelve mediciones por rango en `DAY_INTERVAL` o `HOUR_INTERVAL`. |
+| Tarifa | Producto, vigencia, energía, potencia P1 y P2, compensación de excedentes y ventana Sun Club |
+| Precio | Periodo actual (`punta`, `llano`, `valle`), precio efectivo en €/kWh y próximo cambio real de precio |
+| Lecturas | Fecha de la última lectura, retraso en días, consumo y coste del último día, ventanas de 7 y 31 días y medias diarias |
+| Periodos | Consumo punta, llano y valle del último día y del mes natural en curso |
+| Facturación | Último importe, emisión, periodo facturado, saldo eléctrico, créditos Sun Club y recomendaciones |
+| Servicios opcionales | Saldo y relaciones de Solar Wallet, dispositivos y cargas planificadas de Intelligent Go |
+| Diagnóstico | Puntos de medición, cobertura de las series y sensor binario **Problema de datos** |
 
-Ejemplo:
+El sensor **Próximo cambio de precio** devuelve una fecha y hora. Sus atributos `next_price_eur_kwh` y `next_period` permiten anticipar el siguiente tramo. Puede quedar en `unknown` si el precio es fijo o no hay otro cambio conocido antes del fin del contrato.
+
+**Problema de datos** se activa ante errores parciales, páginas truncadas, desfases entre el total diario y la suma horaria o una tarifa fuera de vigencia. El retraso normal de la distribuidora se muestra por separado. Revisa `stale_sections`, `incomplete_hourly_days` y `outside_agreement` para identificar la causa.
+
+## Cómo se calculan los datos
+
+- **Horario.** El calendario es `Europe/Madrid`. El modelo 2.0TD cubre Península y Baleares. Aplica fines de semana y festivos nacionales de fecha fija que corresponden según la [Circular 3/2020, artículo 7](https://www.boe.es/buscar/act.php?id=BOE-A-2020-1066#a7). No contempla los horarios específicos de Ceuta y Melilla ni el huso canario.
+- **Consumo.** Kraken puede entregar varias filas para un día. Se suman antes de calcular totales y medias. Los últimos 7 y 31 días terminan en la lectura diaria completa más reciente. Los huecos no cuentan como ceros. El mes en curso sigue el calendario local.
+- **Coste.** El coste recibido de Kraken y el estimado se publican por separado. La estimación suma la energía horaria a los precios del contrato vigente para días cubiertos y conciliados. Excluye potencia, impuestos, alquiler y ajustes de factura. Consulta los contadores de cobertura si faltan días o ha cambiado el contrato.
+- **[Sun Club](https://octopusenergy.es/sun-club).** Si el producto confirma la promoción, el precio efectivo y el coste estimado reflejan el crédito del 45 % entre las 12:00 y las 18:00. El abono se aplica posteriormente. El precio antes del crédito figura en `price_before_credit`.
+- **Actualización.** La integración consulta 35 días de datos para absorber el retraso de publicación. Comprueba las lecturas cada hora y renueva todos los grupos al arrancar y a las 00:00, 06:00, 12:00 y 18:00. Si las lecturas diarias no cambian y el desglose está completo, reutiliza las horas entre revisiones completas. Los precios cambian con el reloj local. Puedes forzar una revisión con `homeassistant.update_entity` sobre una entidad de la integración.
+
+El sensor de series sirve para paneles y automatizaciones. La integración no importa estadísticas de consumo al panel Energía ni sustituye un contador en tiempo real.
+
+## Acciones
+
+En **Herramientas para desarrolladores → Acciones** puedes consultar una respuesta directamente. En un script usa `response_variable`. Si tienes varias entradas, selecciona el suministro con `config_entry_id`. El identificador de factura también permite resolver un suministro inequívoco.
 
 ```yaml
-service: octopus_spain.get_measurements
+action: octopus_spain.get_measurements
 data:
   start_date: "2026-04-01"
   end_date: "2026-05-01"
-  frequency: DAY_INTERVAL
+  frequency: day_interval
+response_variable: mediciones_octopus
 ```
 
-El rango es **semiabierto**: `start_date` se incluye y `end_date` se excluye. Por tanto, el ejemplo anterior devuelve abril completo (desde el 1 de abril a las 00:00 hasta, pero sin incluir, el 1 de mayo a las 00:00), también durante cambios DST. Si hay varias entradas de la integración, añade `config_entry_id` usando el selector del servicio.
+La fecha inicial se incluye y la final se excluye. Este ejemplo devuelve abril completo. Por defecto se consultan los 31 días anteriores a la medianoche de hace dos días, en horario de Madrid.
 
-## Privacidad
+| Acción bajo `octopus_spain.` | Entrada y resultado |
+| --- | --- |
+| `get_measurements` | `day_interval` o `hour_interval`. También admite los nombres anteriores en mayúsculas. Devuelve puntos, series y cobertura. |
+| `get_invoices` | `limit` de 1 a 24, por defecto 12. Devuelve facturas con referencias abreviadas. |
+| `get_latest_invoice_document` | Devuelve un enlace temporal a la última factura sin anular. |
+| `get_invoice_document_by_index` | `index` de 0 a 23. Para los índices más antiguos carga antes la lista ampliada mediante `get_invoices`. |
+| `get_invoice_document` | `invoice_id_hash` de una factura conocida. Devuelve su enlace temporal. |
 
-Este repositorio está pensado para poder publicarse sin datos personales. La integración evita exponer en estados, atributos o diagnósticos:
+## Privacidad y diagnóstico
 
-- CUPS, número de cuenta, número de ledger o IDs crudos de propiedad.
-- Tokens, cookies, URLs firmadas, PDFs o credenciales.
-- IDs crudos de factura.
+Home Assistant guarda el correo, la contraseña y las referencias necesarias en la entrada de configuración. Protege también las copias de seguridad de tu instalación. Los tokens de Kraken permanecen en memoria. Las entidades muestran importes, consumos y fechas que pueden ser privados.
 
-Las referencias visibles usan hashes cortos estables. Las URLs firmadas de facturas solo se resuelven cuando llamas a un servicio o descargas desde la card.
+Para descargar una factura desde el panel, la tarjeta utiliza una ruta autenticada de Home Assistant y comprueba el permiso de lectura del sensor. Las acciones de documentos devuelven un enlace temporal sensible. Evita copiarlo a notificaciones, registros o informes públicos y revisa las trazas de automatización antes de compartirlas.
 
-## Solar Wallet e Intelligent Go
+Si faltan datos, comprueba el sensor de diagnóstico y descarga los diagnósticos de la entrada. Incluyen contadores, tiempos y grupos afectados. Para comunicar un fallo utiliza [Issues](https://github.com/chrislopez24/ha_octopus_spain/issues) sin adjuntar facturas, credenciales ni datos de tu suministro.
 
-La API Kraken expone campos de solo lectura para Solar Wallet y KrakenFlex/Intelligent Go. La integración los deja mapeados de forma conservadora, pero el funcionamiento completo no está confirmado todavía porque hace falta validar los payloads con una cuenta real que tenga Solar Wallet o Intelligent Go activo.
-
-- Solar Wallet: `hasSolarWallet`, `solarWalletAvailableCredit`, `solarWalletLedgers` y `spanishLedgers.solarWalletCreditLeft`.
-- Intelligent Go: tipos de dispositivo elegibles, dispositivo KrakenFlex registrado y cargas planificadas cuando Kraken devuelve un `krakenflexDeviceId`.
-
-Las entidades pueden aparecer como `unavailable` o vacías en cuentas que no tengan esas funciones activas. Los IDs internos de KrakenFlex y ledgers de Solar Wallet no se exponen; las relaciones usan hashes estables para facilitar informes de prueba sin publicar identificadores crudos. Si tienes una de estas tarifas, comparte una salida redacted de los probes para confirmar nombres, unidades y permisos antes de considerar el soporte como estable.
-
-## Limitaciones conocidas
-
-- La API de Octopus Spain es privada y puede cambiar.
-- La selección de cuenta es automática y usa la primera cuenta eléctrica usable.
-- Los sensores de última factura pueden quedar `unknown` si Kraken no devuelve `statementsWithDetails`.
-- El coste estimado es informativo: no incluye potencia, impuestos, alquiler de contador, descuentos extraordinarios ni ajustes finales de factura.
-- El panel de energía de Home Assistant requiere estadísticas de largo plazo; esta integración no importa estadísticas ni toca esa configuración.
-
-## Desarrollo
-
-Comandos habituales:
-
-```bash
-python3 -m compileall custom_components tools
-python3 -m pytest -q
-```
-
-Las herramientas de `tools/` son probes manuales contra la API privada. Requieren `.env` local y sus salidas no deben publicarse con datos de cuenta.
-
-Documentación técnica:
-
-- [docs/octopus-spain-graphql-api.md](docs/octopus-spain-graphql-api.md)
+[Referencia de Kraken y criterios de cálculo](docs/octopus-spain-graphql-api.md) · [Desarrollo y pruebas](CONTRIBUTING.md) · [Auditoría técnica](docs/octopus-spain-integration-audit.md)

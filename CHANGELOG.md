@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.0 - 2026-12-12
+
+### Novedades
+
+- Nueva tarjeta **Consumo Octopus** con vista de 7 o 31 días, navegación por fecha, desglose por periodos y distinción entre coste de Octopus y estimación local.
+- Tarjeta **Facturas Octopus** renovada con editor visual, actualización manual, estados del documento y descarga autenticada.
+- Cinco entidades nuevas para periodo actual, siguiente cambio de precio, fecha y retraso de la última lectura y problemas de datos.
+- Reautenticación y reconfiguración del mismo suministro sin recrear sus entidades.
+
+### Correcciones
+
+- Agrupación de las filas de un día antes de calcular el consumo y las medias. Se incluyen cambios de hora y festivos nacionales de fecha fija del calendario 2.0TD.
+- Estimaciones limitadas a fechas cubiertas por el contrato en las que coinciden lecturas diarias y horarias. Conversión a euros de los costes de Kraken.
+- Detección de renovaciones y separación de suministros, saldos y facturas. Las acciones comprueban permisos y rechazan rangos o destinos ambiguos.
+- Corrección de las clases de estado incompatibles con totales móviles e importes históricos. Se mantiene el historial existente.
+
+### Rendimiento y privacidad
+
+- Reutilización de lecturas horarias comprobadas entre revisiones completas, consultas concurrentes limitadas y una única renovación de sesión por cliente.
+- Las tarjetas ignoran eventos de otras entidades. El historial deja de copiar listas de facturas, créditos y series completas en cada cambio.
+- Los diagnósticos incluyen tiempos, recuentos y cobertura sin exponer los consumos, datos de acceso ni documentos.
+
+### Actualización
+
+Instala la versión desde Marketplace y reinicia Home Assistant Core. Edita el recurso existente a `/octopus_spain/octopus-invoice-card.js?v=0.1.0` y recarga el navegador. El mismo módulo registra ambas tarjetas. No hace falta eliminar la entrada ni volver a crear los paneles.
+
 ## 0.0.11 - 2026-07-28
 
 Dashboard data quality and multi-account release.

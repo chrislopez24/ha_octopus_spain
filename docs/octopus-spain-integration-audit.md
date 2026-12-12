@@ -1,4 +1,31 @@
-# Auditoría priorizada — integración Octopus Energy Spain
+# Auditoría técnica de Octopus Energy Spain
+
+## Revisión 0.1.0 · 12 de diciembre de 2026
+
+La revisión de julio se conserva más abajo como registro histórico de la versión 0.0.11. Para la implementación vigente, consulta la [referencia de datos](octopus-spain-graphql-api.md) y el [registro de cambios](../CHANGELOG.md).
+
+| Hallazgo posterior | Cambio aplicado en 0.1.0 | Comprobación reproducible |
+| --- | --- | --- |
+| Varias filas de un día se contaban como fechas distintas | Se conservan las filas originales y se agregan por día local antes de resumir | `tests/test_measurements_dashboard.py` |
+| Un intervalo incompleto podía generar una estimación engañosa | Conciliación con tolerancia de 1 Wh y ventanas de calendario, incluidos días de 23 o 25 horas | `tests/test_measurements_dashboard.py` y `tests/test_pricing_entities.py` |
+| El ID del contrato podía quedar obsoleto tras una renovación | Se busca la misma propiedad al iniciar, cambiar de fecha o actualizar manualmente. Se respetan los instantes de vigencia | `tests/test_coordinator_polling.py` |
+| Las entradas de una cuenta podían compartir identificadores | Se preserva la entrada propietaria de las entidades y se separan las demás | `tests/test_ha_runtime.py` |
+| Se repetían peticiones de facturación y series sin cambios | Sondeo escalonado, límites de concurrencia, caché horaria comprobada y reintentos acotados | `tests/test_api_client_data.py` y `tests/test_api_client_transport.py` |
+| Las tarjetas reconstruían la interfaz al cambiar cualquier estado de la casa | Se observa solo la entidad elegida. Las barras diferencian huecos y consumos nulos | `tests/test_cards.js` |
+| Las listas y las clases de estado inflaban el historial o daban advertencias | Se excluyen del historial las colecciones grandes y se reservan las estadísticas de medición para precios unitarios actuales | `tests/test_sensor_definitions.py` y `tests/test_pricing_entities.py` |
+| Los diagnósticos y enlaces de factura requerían mayor aislamiento | Campos permitidos explícitos, control de lectura del sensor y respuesta PDF acotada | `tests/test_ha_runtime.py` |
+
+### Medición local
+
+La prueba `python tools/benchmark_measurements.py` usa 31 días sintéticos de octubre, 73 filas diarias y 745 horas. En el mismo equipo, la mediana del cálculo en Python pasó de unos 10,4 ms con `92546ef` a 2,5 ms con 0.1.0. El pico de asignaciones trazadas pasó de unos 486 a 159 KiB. Son siete series de quince ejecuciones. La prueba excluye la red, Home Assistant y la base de datos. No permite estimar directamente el ahorro de CPU en otro equipo.
+
+### Límites
+
+El modelo de precios es 2.0TD con hora de Madrid. La tarifa que cubre una fecha anterior a la renovación puede no estar disponible. Los productos opcionales dependen del contrato y de los permisos de Kraken. La revisión no incluye una importación de estadísticas de consumo al panel Energía.
+
+---
+
+# Registro histórico de la auditoría de julio de 2026
 
 **Fecha:** 2026-07-28
 
