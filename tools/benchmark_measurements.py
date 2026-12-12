@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import sys
+import tracemalloc
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from statistics import median
-import sys
 from timeit import repeat
-import tracemalloc
 from zoneinfo import ZoneInfo
 
 # Import only the standalone helpers. The integration package imports HA on startup.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components" / "octopus_spain"))
-from measurements import measurement_dashboard_data  # noqa: E402
+from measurements import measurement_dashboard_data
 
 MADRID = ZoneInfo("Europe/Madrid")
 DAY = timedelta(days=1)

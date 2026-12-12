@@ -1,7 +1,7 @@
 import asyncio
+import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -153,9 +153,9 @@ class _Reply:
     """Support both await and async with like aiohttp requests."""
 
     status = 200
-    headers = {}
 
     def __init__(self, data):
+        self.headers = {}
         self.data = data
 
     def __await__(self):

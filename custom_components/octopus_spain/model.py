@@ -51,5 +51,5 @@ class OctopusData:
 class OctopusSpainRuntimeData:
     """Runtime data stored in the config entry."""
 
-    client: "OctopusSpainClient"
-    coordinator: "OctopusSpainCoordinator"
+    client: OctopusSpainClient
+    coordinator: OctopusSpainCoordinator

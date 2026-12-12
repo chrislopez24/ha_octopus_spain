@@ -5,7 +5,7 @@
 Usa un entorno virtual con Python 3.13 o 3.14 y Node.js 22. Ejecuta los comandos desde la raíz del proyecto.
 
 ```sh
-python -m pip install aiohttp pytest ruff tzdata
+python -m pip install aiohttp pytest "ruff==0.17.7" tzdata
 python -m pytest -q
 node --check custom_components/octopus_spain/www/octopus-invoice-card.js
 node --test tests/test_cards.js

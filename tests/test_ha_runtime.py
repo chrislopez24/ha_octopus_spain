@@ -5,20 +5,20 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-import pytest
 
 pytest.importorskip("homeassistant.helpers.http", reason="Requires an installed Home Assistant Core")
 
-import voluptuous as vol  # noqa: E402
-from homeassistant.config_entries import ConfigEntryState  # noqa: E402
-from homeassistant.core import Context, HomeAssistant  # noqa: E402
-from homeassistant.exceptions import ServiceValidationError, Unauthorized  # noqa: E402
+import voluptuous as vol
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 
-from custom_components import octopus_spain  # noqa: E402
-from custom_components.octopus_spain import config_flow, frontend, services  # noqa: E402
-from custom_components.octopus_spain.model import AccountSelection, InvoiceDocument, OctopusData  # noqa: E402
+from custom_components import octopus_spain
+from custom_components.octopus_spain import config_flow, frontend, services
+from custom_components.octopus_spain.model import AccountSelection, InvoiceDocument, OctopusData
 
 DOMAIN = "octopus_spain"
 INVOICE = "a1234567bcde"

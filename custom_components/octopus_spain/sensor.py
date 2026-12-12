@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Callable
-
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -28,7 +28,6 @@ from .measurements import (
     latest_period_consumption,
     spanish_period,
 )
-
 from .pricing import energy_price, next_price_change, sun_club_active, tariff_current
 
 PARALLEL_UPDATES = 0
@@ -284,18 +283,22 @@ def _sensor(
 
 # A historical amount or a moving window is neither a live measurement
 # nor a cumulative meter. Only the current unit prices produce statistics.
-_ENERGY = dict(
-    device_class=SensorDeviceClass.ENERGY, native_unit_of_measurement="kWh", suggested_display_precision=3
-)
-_MONEY = dict(
-    device_class=SensorDeviceClass.MONETARY, native_unit_of_measurement="EUR", suggested_display_precision=2
-)
-_PRICE = dict(
-    icon="mdi:lightning-bolt",
-    native_unit_of_measurement=f"{CURRENCY_EURO}/kWh",
-    suggested_display_precision=4,
-    state_class=SensorStateClass.MEASUREMENT,
-)
+_ENERGY = {
+    "device_class": SensorDeviceClass.ENERGY,
+    "native_unit_of_measurement": "kWh",
+    "suggested_display_precision": 3,
+}
+_MONEY = {
+    "device_class": SensorDeviceClass.MONETARY,
+    "native_unit_of_measurement": "EUR",
+    "suggested_display_precision": 2,
+}
+_PRICE = {
+    "icon": "mdi:lightning-bolt",
+    "native_unit_of_measurement": f"{CURRENCY_EURO}/kWh",
+    "suggested_display_precision": 4,
+    "state_class": SensorStateClass.MEASUREMENT,
+}
 _POWER = {**_PRICE, "icon": "mdi:transmission-tower", "native_unit_of_measurement": f"{CURRENCY_EURO}/kW/d"}
 
 SENSORS: tuple[OctopusSensorEntityDescription, ...] = (

@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-import sys
 from types import ModuleType
 from typing import Any
 
@@ -21,7 +21,8 @@ _sources = ModuleType("_octopus_spain_tools")
 _sources.__path__ = [str(ROOT / "custom_components" / "octopus_spain")]
 sys.modules.setdefault(_sources.__name__, _sources)
 
-from _octopus_spain_tools import api, graphql_queries as queries, mappers  # noqa: E402
+from _octopus_spain_tools import api, mappers  # noqa: E402
+from _octopus_spain_tools import graphql_queries as queries  # noqa: E402
 from _octopus_spain_tools.model import AccountSelection  # noqa: E402
 
 
@@ -167,8 +168,7 @@ async def run(
         credentials = require_credentials(load_env(ROOT / ".env"))
         async with aiohttp.ClientSession() as session:
             return await check(client_type(session, *credentials))
-    except Exception as error:
-        # CLI boundary: even unexpected parser exceptions can contain private data.
+    except Exception as error:  # noqa: BLE001 - never include private responses in CLI errors
         print("failed:", error_kind(error))
         return 1
 

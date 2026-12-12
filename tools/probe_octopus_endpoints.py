@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable
 from datetime import UTC, datetime, time, timedelta
-import json
 from typing import Any
 
 import aiohttp
@@ -15,9 +15,10 @@ if __package__:
 else:
     import smoke_test_api as smoke
 
-from _octopus_spain_tools import api, graphql_queries as queries, mappers  # noqa: E402
-from _octopus_spain_tools.const import DASHBOARD_DAYS, INVOICE_CACHE_LIMIT  # noqa: E402
-from _octopus_spain_tools.pricing import measurement_prices  # noqa: E402
+from _octopus_spain_tools import api, mappers
+from _octopus_spain_tools import graphql_queries as queries
+from _octopus_spain_tools.const import DASHBOARD_DAYS, INVOICE_CACHE_LIMIT
+from _octopus_spain_tools.pricing import measurement_prices
 
 REPORT_PATH = smoke.ROOT / "docs" / "octopus-spain-api-probe-results.json"
 OPTIONAL_FEATURES = {"SolarWallet", "KrakenFlex", "KrakenFlexDispatches"}
@@ -296,7 +297,7 @@ async def collect_report(
     except (api.OctopusSpainAuthError, api.OctopusSpainRateLimitError):
         # The operation has been recorded. Do not retry credentials or issue more calls.
         pass
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - never include private responses in CLI errors
         client.operations["mapping"] = {"status": "failed", "error": smoke.error_kind(error)}
     return report
 

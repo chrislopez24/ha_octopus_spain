@@ -212,7 +212,7 @@ def test_rejected_login_stops_timer_and_never_reuses_previous_agreement(monkeypa
 
 def test_time_updates_even_if_polling_disabled_and_stops_cleanly(monkeypatch):
     async def run():
-        instance, client, entry = setup_polling(monkeypatch)
+        instance, _, entry = setup_polling(monkeypatch)
         await poll(instance)
         timers = []
 

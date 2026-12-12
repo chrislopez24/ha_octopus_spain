@@ -3,7 +3,6 @@ from pathlib import Path
 
 from custom_components.octopus_spain import binary_sensor, sensor
 
-
 ROOT = Path(__file__).parents[1]
 
 

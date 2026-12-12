@@ -7,10 +7,9 @@ import re
 from typing import Any
 
 from aiohttp import ClientError, ClientTimeout, web
-from yarl import URL
-
 from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistantView
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from yarl import URL
 
 from .api import OctopusSpainError
 from .const import DOMAIN

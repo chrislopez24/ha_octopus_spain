@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import sys
+import types
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
-import sys
-import types
 
 # Lightweight unit tests also run on hosts without Home Assistant installed.
 if find_spec("homeassistant") is None:

@@ -1,9 +1,9 @@
 """Validate the Marketplace layout and build a reproducible manual installation ZIP."""
 
-from hashlib import sha256
 import json
-from pathlib import Path
 import re
+from hashlib import sha256
+from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]

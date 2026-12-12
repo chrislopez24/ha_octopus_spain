@@ -55,7 +55,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - run: python -m pip install ruff
+      - run: python -m pip install "ruff==0.17.7"
       - run: ruff check
       - run: python -m compileall -q custom_components tools
       - uses: home-assistant/actions/hassfest@master

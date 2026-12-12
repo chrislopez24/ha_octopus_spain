@@ -1,13 +1,12 @@
 """Regression tests for the paginated, dashboard and document client paths."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 
 from custom_components.octopus_spain import api
-
 
 START = datetime(2025, 10, 1, tzinfo=api.MADRID)
 END = START + timedelta(days=1)
@@ -123,9 +122,7 @@ def test_dashboard_requests_madrid_days_and_hours_concurrently(month, expected_h
     assert requests["DAY_INTERVAL"]["includeCosts"] is True
     assert requests["HOUR_INTERVAL"]["first"] == expected_hours
     assert requests["HOUR_INTERVAL"]["includeCosts"] is False
-    assert requests["HOUR_INTERVAL"]["startAt"] == start.astimezone(timezone.utc).strftime(
-        "%Y-%m-%dT%H:%M:%S.000Z"
-    )
+    assert requests["HOUR_INTERVAL"]["startAt"] == start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 def test_hourly_service_preserves_cost_fields_and_fall_clock_change():

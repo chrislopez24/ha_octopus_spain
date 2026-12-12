@@ -2,7 +2,6 @@ from pathlib import Path
 
 from custom_components.octopus_spain import frontend
 
-
 ROOT = Path(__file__).parents[1]
 
 

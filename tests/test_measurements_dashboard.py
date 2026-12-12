@@ -1,7 +1,7 @@
 """Regression tests for Octopus energy aggregation with synthetic data."""
 
-from datetime import datetime, timedelta, timezone
 import json
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -145,7 +145,7 @@ def test_misaligned_hour_cannot_be_charged_at_just_one_tariff():
 
 @pytest.mark.parametrize(("ymd", "hours"), [("2026-03-29", 23), ("2026-10-25", 25)])
 def test_utc_intervals_follow_the_real_madrid_day_across_dst(ymd, hours):
-    start = datetime.fromisoformat(ymd).replace(tzinfo=MADRID).astimezone(timezone.utc)
+    start = datetime.fromisoformat(ymd).replace(tzinfo=MADRID).astimezone(UTC)
     end = start + timedelta(hours=hours)
     daily = [_point(start, end, hours)]
     hourly = [

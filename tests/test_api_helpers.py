@@ -1,7 +1,7 @@
 import asyncio
 import base64
-from datetime import date, datetime, timedelta, timezone
 import json
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 from custom_components.octopus_spain import api, mappers, redaction, service_helpers
@@ -59,15 +59,13 @@ def test_measurement_variables_preserve_madrid_midnight_when_serialized():
     )
 
     assert (
-        datetime.fromisoformat(result["startAt"].replace("Z", "+00:00"))
-        .astimezone(service_helpers.MADRID)
-        .isoformat()
+        datetime.fromisoformat(result["startAt"]).astimezone(service_helpers.MADRID).isoformat()
         == "2026-05-01T00:00:00+02:00"
     )
 
 
 def measurement_edge(index: int) -> dict:
-    start = datetime(2025, 10, 1, tzinfo=service_helpers.MADRID).astimezone(timezone.utc)
+    start = datetime(2025, 10, 1, tzinfo=service_helpers.MADRID).astimezone(UTC)
     start += timedelta(hours=index)
     return {
         "node": {
@@ -348,7 +346,7 @@ def test_services_require_config_entry_id_when_multiple_entries_are_loaded():
     ]
     try:
         service_helpers.select_runtime_data(entries, {})
-    except Exception as err:
+    except ValueError as err:
         assert "config_entry_id is required" in str(err)
     else:
         raise AssertionError("Ambiguous service target must be rejected")
@@ -451,7 +449,7 @@ def test_post_preserves_http_error_classification():
     ]
     for status, expected in cases:
 
-        async def post(*_args, **_kwargs):
+        async def post(*_args, status=status, **_kwargs):
             return FakeResponse(status=status)
 
         session = SimpleNamespace(post=post)
@@ -645,7 +643,7 @@ def test_half_open_measurement_range_spans_october_dst_without_including_novembe
 
 
 def test_utc_midnight_would_shift_hourly_measurements_during_dst():
-    start_at = datetime.combine(date(2026, 5, 1), datetime.min.time(), timezone.utc)
+    start_at = datetime.combine(date(2026, 5, 1), datetime.min.time(), UTC)
 
     assert start_at.astimezone(service_helpers.MADRID).isoformat() == "2026-05-01T02:00:00+02:00"
 
